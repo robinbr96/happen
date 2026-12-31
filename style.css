@@ -132,3 +132,4 @@ label.f u{width:34px;text-decoration:none;color:var(--mut);font-size:15px}
 .per .vals{color:var(--ink)}
 .per button{flex:none;min-height:44px;padding:0 14px;border-radius:14px;background:var(--card);font-size:14px;font-weight:600}
 .old{display:block}.neu{color:var(--c)}
+.seg.two2{grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:3px;margin:18px 0 0}

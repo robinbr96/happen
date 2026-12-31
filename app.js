@@ -4,7 +4,7 @@
 const KEY = 'happen.v1';
 const MEALS = { f: 'Frühstück', m: 'Mittagessen', a: 'Abendessen', s: 'Snacks' };
 const DEFAULTS = {
-  v: 1, days: {}, custom: [], favs: {}, used: {}, fix: {},
+  v: 1, days: {}, custom: [], favs: {}, used: {}, fix: {}, draft: null, redraft: null,
   goals: { train: { kcal: 2900, p: 160, f: 85 }, rest: { kcal: 2600, p: 160, f: 85 } },
   goalsSet: false, week: [1, 3, 5],
   body: { kg: '', cm: '', age: '', sex: 'm', act: '1.55' },
@@ -24,6 +24,7 @@ const n0 = x => Math.round(x || 0).toLocaleString('de-DE');
 const n1 = x => (Math.round((x || 0) * 10) / 10).toLocaleString('de-DE');
 const num = s => { const x = parseFloat(String(s).trim().replace(',', '.')); return isFinite(x) && x >= 0 ? x : NaN; };
 const inp = x => Number.isFinite(x) ? String(Math.round(x * 10) / 10).replace('.', ',') : '';
+const inp2 = x => Number.isFinite(x) ? String(Math.round(x * 100) / 100).replace('.', ',') : '';
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const dkey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dparse = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -32,7 +33,7 @@ const today = () => dkey(new Date());
 const dayName = k => k === today() ? 'Heute' : k === shift(today(), -1) ? 'Gestern' : k === shift(today(), 1) ? 'Morgen'
   : dparse(k).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
 const icon = (d, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-const I = { l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', s: 'M16.5 16.5L21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
+const I = { pot: 'M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6V3M15 6V3', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', s: 'M16.5 16.5L21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   scan: 'M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4M8 8v8M12 8v8M16 8v8' };
 
@@ -45,12 +46,41 @@ const calc = (food, g) => ({ kcal: food.kcal * g / 100, p: food.p * g / 100, c: 
 const sum = items => items.reduce((t, e) => { const x = calc(e.food, e.g); for (const k in t) t[k] += x[k]; return t; }, { kcal: 0, p: 0, c: 0, f: 0 });
 const mealItems = (k, m) => getDay(k).items.filter(e => e.meal === m);
 const mealNow = () => { const h = new Date().getHours(); return h < 11 ? 'f' : h < 15 ? 'm' : h < 18 ? 's' : 'a'; };
-const firstAmount = food => db.used[food.id]?.g || Object.values(food.portions || {})[0] || 100;
 
-function addItem(day, meal, food, g) {
-  const e = { id: uid(), meal, food, g };
+/* ---------- Rezepte ----------
+   Ein Rezept ist ein eigenes Lebensmittel mit Zutaten (items), Portionen (n) und optional dem Gewicht nach
+   dem Kochen (cooked). Einträge merken sich nur die fertigen Werte (snap), nicht jedes Mal alle Zutaten. */
+const per = food => Object.values(food.portions || {})[0] || 100; // Gramm pro Portion
+const snap = ({ items, n, cooked, ...food }) => food;
+function build({ id, name, items, n, cooked }) {
+  const t = sum(items), g = cooked || items.reduce((a, i) => a + i.g, 0), h = 100 / g;
+  return { id, name, brand: '', rec: true, unit: 'g', kcal: t.kcal * h, p: t.p * h, c: t.c * h, f: t.f * h, portions: { '1 Portion': g / n }, items, n, cooked };
+}
+const amt = (food, g, po) => po ? `${n2(po)} ${po === 1 ? 'Portion' : 'Portionen'}` : `${n1(g)} ${esc(food.unit)}`;
+const n2 = x => x.toLocaleString('de-DE', { maximumFractionDigits: 2 });
+const firstPo = food => food.rec ? db.used[food.id] ? db.used[food.id].po || 0 : 1 : 0;
+const firstAmount = food => firstPo(food) * per(food) || db.used[food.id]?.g || per(food);
+// Geänderte Lebensmittel auch in Rezepten nachziehen, die sie enthalten
+function syncRecipes(food, seen = new Set()) {
+  if (seen.has(food.id)) return; seen.add(food.id);
+  const fresh = i => i.food.id !== food.id ? i : { ...i, food: snap(food), g: i.po ? i.po * per(food) : i.g };
+  for (const d of [db.draft, db.redraft]) if (d) d.items = d.items.map(fresh);
+  for (const x of db.custom.filter(x => x.items?.some(i => i.food.id === food.id))) { const y = build({ ...x, items: x.items.map(fresh) }); setFood(y, seen); }
+}
+// Entwurf im Editor. Er wird laufend gespeichert, damit nichts verloren geht, wenn iOS die App schließt.
+const blank = id => ({ id, name: '', n: '1', cooked: '', items: [] });
+function draft() {
+  if (!route.rid) return db.draft ||= blank('r:' + uid());
+  if (db.redraft?.id === route.rid) return db.redraft;
+  const x = db.custom.find(x => x.id === route.rid);
+  return db.redraft = x ? { id: x.id, name: x.name, n: inp2(x.n), cooked: x.cooked ? inp(x.cooked) : '', items: [...x.items] } : blank(route.rid);
+}
+function addIng(food, g, po) { const d = draft(), i = { id: uid(), food: snap(food), g, po }; d.items.push(i); save(); toast(`${food.name} hinzugefügt`, () => { d.items = d.items.filter(x => x.id !== i.id); }); }
+
+function addItem(day, meal, full, g, po) {
+  const food = snap(full), e = { id: uid(), meal, food, g, ...(po ? { po } : {}) };
   mutDay(day).items.push(e);
-  db.used[food.id] = { food, g, n: (db.used[food.id]?.n || 0) + 1, t: Date.now() };
+  db.used[food.id] = { food, g, po, n: (db.used[food.id]?.n || 0) + 1, t: Date.now() };
   save();
   return e;
 }
@@ -64,7 +94,7 @@ function localSearch(q) {
   for (const u of Object.values(db.used)) if (!pool.has(u.food.id)) pool.set(u.food.id, u.food);
   for (const x of BASE_FOODS) if (!pool.has(x.id)) pool.set(x.id, x);
   const score = x => (db.used[x.id]?.n || 0) * 2 + (db.favs[x.id] ? 5 : 0) + (norm(x.name).startsWith(words[0]) ? 4 : 0);
-  return [...pool.values()].filter(x => { const t = norm(x.name + ' ' + x.brand); return words.every(w => t.includes(w)); })
+  return [...pool.values()].filter(x => { if (route.rid === x.id) return false; const t = norm(x.name + ' ' + x.brand); return words.every(w => t.includes(w)); })
     .sort((a, b) => score(b) - score(a)).slice(0, 12);
 }
 const OFF_FIELDS = 'code,product_name,product_name_de,brands,nutriments,quantity,serving_quantity';
@@ -125,7 +155,7 @@ async function startScan() {
   }
 }
 async function found(code) {
-  const my = route, use = food => swap({ v: 'amount', day: my.day, meal: my.meal, food, g: firstAmount(food) });
+  const my = route, use = food => swap(toAmount(food));
   my.code = code; my.name = ''; torch = null; $('#torch').hidden = true;
   $('.scan').classList.add('hit');
   const own = knownCode(code); if (own) return use(own);
@@ -154,10 +184,14 @@ function checkVals() {
   $('#take').disabled = !!bad;
   return bad ? null : v;
 }
-function setFood(food) { // überall ersetzen, frühere Tage bleiben unverändert
+function setFood(food, seen) { // überall ersetzen, frühere Tage bleiben unverändert
   if (db.custom.some(x => x.id === food.id)) db.custom = db.custom.map(x => x.id === food.id ? food : x); else db.fix[food.id] = food;
-  if (db.used[food.id]) db.used[food.id].food = food;
-  if (db.favs[food.id]) db.favs[food.id] = food;
+  keepRefs(food, seen);
+}
+function keepRefs(food, seen) {
+  if (db.used[food.id]) db.used[food.id].food = snap(food);
+  if (db.favs[food.id]) db.favs[food.id] = snap(food);
+  syncRecipes(food, seen);
 }
 let nextFood = null;
 
@@ -169,6 +203,9 @@ const hush = () => $('#toast').classList.remove('on');
 function go(r) { hush(); route = r; history.pushState(r, ''); render(); }
 function swap(r) { hush(); route = r; history.replaceState(r, ''); render(); }
 const back = () => history.back();
+const ctx = () => ({ day: route.day, meal: route.meal, rec: route.rec, rid: route.rid }); // rec: gerade wird eine Zutat gewählt
+const toAmount = food => ({ v: 'amount', ...ctx(), food: snap(food), g: firstAmount(food), by: firstPo(food) ? 'po' : '' });
+const place = () => route.rec ? 'Zutat hinzufügen' : MEALS[route.meal];
 addEventListener('popstate', e => { route = e.state?.v ? e.state : { v: 'day', day: today() }; render(); });
 
 /* ---------- Ansichten ---------- */
@@ -201,20 +238,20 @@ const V = {
       ${Object.entries(MEALS).map(([m, name]) => { const es = mealItems(k, m); return `<section class="meal">
         <div class="mh"><h2>${name}</h2>${es.length ? `<span class="mut">${n0(sum(es).kcal)} kcal</span>` : ''}
           <button class="ic" data-a="open" data-m="${m}" aria-label="Zu ${name} hinzufügen"><span class="plus">${icon(I.plus, 18)}</span></button></div>
-        ${es.map(e => { const x = calc(e.food, e.g); return `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span class="t"><span>${esc(e.food.name)}</span><span class="mut sm">${e.food.brand ? esc(e.food.brand) + ' · ' : ''}${n1(e.g)} ${esc(e.food.unit)}</span></span>
+        ${es.map(e => { const x = calc(e.food, e.g); return `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span class="t"><span>${esc(e.food.name)}</span><span class="mut sm">${e.food.brand ? esc(e.food.brand) + ' · ' : ''}${amt(e.food, e.g, e.po)}</span></span>
           <span class="r"><span>${n0(x.kcal)}</span><span class="sm pr">${n0(x.p)} g P</span></span></button>`; }).join('')}
       </section>`; }).join('')}</div>`];
   },
 
   add() {
-    return [`<div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${MEALS[route.meal]}</h1><p class="mut sm" id="msum"></p></div><button class="done" data-a="back">Fertig</button></div>
-      <div class="seg" role="group" aria-label="Mahlzeit wechseln">${Object.entries({ f: 'Frühstück', m: 'Mittag', a: 'Abend', s: 'Snacks' }).map(([m, l]) => `<button data-a="meal" data-m="${m}" aria-pressed="${m === route.meal}">${l}</button>`).join('')}</div>
+    return [`<div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${place()}</h1><p class="mut sm" id="msum"></p></div><button class="done" data-a="back">Fertig</button></div>
+      ${route.rec ? '<div style="height:8px"></div>' : `<div class="seg" role="group" aria-label="Mahlzeit wechseln">${Object.entries({ f: 'Frühstück', m: 'Mittag', a: 'Abend', s: 'Snacks' }).map(([m, l]) => `<button data-a="meal" data-m="${m}" aria-pressed="${m === route.meal}">${l}</button>`).join('')}</div>`}
       <div class="search"><span class="mut">${icon(I.s, 20)}</span><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Suche oder Barcode-Nr." aria-label="Lebensmittel suchen" value="${esc(route.q || '')}"><button class="ic" data-a="clear" aria-label="Suche leeren">${icon(I.x, 18)}</button><button class="ic" data-a="scan" aria-label="Barcode scannen">${icon(I.scan, 26)}</button></div>`, `<div class="view"><div id="res"></div></div>`];
   },
 
   scan() {
     return ["", `<div class="scan"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
-      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${MEALS[route.meal]}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
+      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${place()}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
       <div class="sbot" id="smsg" role="status"><p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p></div></div>`];
   },
 
@@ -229,18 +266,43 @@ const V = {
   },
 
   amount() {
-    const { food, g, entry } = route, own = db.custom.some(x => x.id === food.id);
-    const chips = Object.entries({ [`100 ${food.unit}`]: 100, ...food.portions });
+    const { food, g, entry, ing, rec, by } = route, own = db.custom.some(x => x.id === food.id), unit = by ? 'Portionen' : food.unit;
+    const chips = by ? [['½', 0.5], ['1', 1], ['1½', 1.5], ['2', 2]].map(([l, k]) => [l, k * per(food)]) : Object.entries({ [`100 ${food.unit}`]: 100, ...food.portions });
     return [head(esc(food.name), `<button class="ic" data-a="fav" aria-label="Favorit" aria-pressed="${!!db.favs[food.id]}"><span ${db.favs[food.id] ? 'class="fav"' : 'class="mut"'}>${icon(I.star)}</span></button>`), `<div class="view">
-      <div class="per"><p class="mut sm">${food.brand ? esc(food.brand) + ', ' : ''}pro 100 ${esc(food.unit)}${food.fixed ? ', von dir geprüft' : ''}<br><span class="vals">${n0(food.kcal)} kcal · ${n1(food.p)} g P · ${n1(food.c)} g K · ${n1(food.f)} g F</span></p>
-      <button data-a="adjust">Nährwerte anpassen</button></div>
+      <div class="per"><p class="mut sm">${food.rec ? `Rezept, eine Portion hat ${n0(per(food))} g` : `${food.brand ? esc(food.brand) + ', ' : ''}pro 100 ${esc(food.unit)}${food.fixed ? ', von dir geprüft' : ''}`}<br><span class="vals">${(x => `${n0(x.kcal)} kcal · ${n1(x.p)} g P · ${n1(x.c)} g K · ${n1(x.f)} g F`)(food.rec ? calc(food, per(food)) : food)}</span></p>
+      ${!food.rec ? '<button data-a="adjust">Nährwerte anpassen</button>' : own && !rec ? '<button data-a="editrec">Rezept bearbeiten</button>' : ''}</div>
       ${food.odd ? '<p class="warn sm" style="margin-top:8px">Kalorien und Makros passen hier nicht zusammen. Vergleich sie kurz mit der Packung.</p>' : ''}
-      <div class="amt"><input id="g" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(inp(g))}" aria-label="Menge in ${esc(food.unit)}"><span>${esc(food.unit)}</span></div>
-      <div class="chips">${chips.map(([l, v]) => `<button data-a="chip" data-g="${Number(v)}" aria-pressed="false">${esc(l)}${l.startsWith('100 ') ? '' : ` <span class="sm">(${n0(v)} ${esc(food.unit)})</span>`}</button>`).join('')}</div>
+      ${food.rec ? `<div class="seg two2" role="group" aria-label="Einheit">${[['po', 'Portionen'], ['', 'Gramm']].map(([k, l]) => `<button data-a="by" data-by="${k}" aria-pressed="${k === (by || '')}">${l}</button>`).join('')}</div>` : ''}
+      <div class="amt"><input id="g" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(shownG(g))}" aria-label="Menge in ${esc(unit)}"><span>${by ? 'Port.' : esc(unit)}</span></div>
+      <div class="chips">${chips.map(([l, v]) => `<button data-a="chip" data-g="${Number(v)}" aria-pressed="false">${esc(l)}${by || l.startsWith('100 ') ? '' : ` <span class="sm">(${n0(v)} ${esc(food.unit)})</span>`}</button>`).join('')}</div>
       <div class="four" id="four"></div><p class="mut" id="after"></p>
-      <button class="cta" id="ok" data-a="save">${entry ? 'Speichern' : `Zu ${MEALS[route.meal]} hinzufügen`}</button>
+      <button class="cta" id="ok" data-a="save">${entry || ing ? 'Speichern' : rec ? 'Zum Rezept hinzufügen' : `Zu ${MEALS[route.meal]} hinzufügen`}</button>
+      ${ing ? '<button class="ghost" data-a="deling">Zutat entfernen</button>' : ''}
       ${entry ? '<button class="ghost" data-a="del">Eintrag löschen</button>' : ''}
-      ${own ? '<button class="ghost mut" data-a="editfood">Lebensmittel bearbeiten</button>' : ''}</div>`];
+      ${own && !food.rec ? '<button class="ghost mut" data-a="editfood">Lebensmittel bearbeiten</button>' : ''}</div>`];
+  },
+
+  recipes() {
+    shown = {}; const all = db.custom.filter(x => x.rec).sort((a, b) => (db.used[b.id]?.t || 0) - (db.used[a.id]?.t || 0) || a.name.localeCompare(b.name, 'de')), d = db.draft;
+    return [head('Rezepte'), `<div class="view">${all.map(foodRow).join('')}
+      ${all.length || d ? '' : '<p class="mut" style="margin-top:10px">Leg ein Gericht einmal mit allen Zutaten an. Danach trägst du nur noch ein, wie viele Portionen du gegessen hast.</p>'}
+      <button class="cta" data-a="newrec">${d ? `Entwurf fortsetzen${d.name.trim() ? `: ${esc(d.name)}` : ''}` : 'Neues Rezept'}</button></div>`];
+  },
+
+  recipe() {
+    const d = draft(), { rid } = route;
+    const f = (k, l, v, un) => `<label class="f"><span>${l}</span><input data-rec="${k}" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(v)}"><u>${un}</u></label>`;
+    return [head(rid ? 'Rezept bearbeiten' : 'Neues Rezept'), `<div class="view">
+      <div class="box fs"><label class="f"><span>Name</span><input data-rec="name" class="w" maxlength="80" autocomplete="off" value="${esc(d.name)}"></label>${f('n', 'Ergibt', d.n, 'Port.')}</div>
+      <p class="sec">Zutaten</p>
+      ${d.items.map(i => { const x = calc(i.food, i.g); return `<button class="row" data-a="ing" data-id="${esc(i.id)}"><span class="t"><span>${esc(i.food.name)}</span><span class="mut sm">${i.food.brand ? esc(i.food.brand) + ' · ' : ''}${amt(i.food, i.g, i.po)}</span></span><span class="r"><span>${n0(x.kcal)}</span><span class="sm pr">${n0(x.p)} g P</span></span></button>`; }).join('')}
+      <button class="box copy" data-a="adding" style="margin-top:8px"><span class="plus">${icon(I.plus, 18)}</span><b class="t">Zutat hinzufügen</b></button>
+      <p class="sec" style="margin-top:26px">Eine Portion hat</p><div class="four" id="four" style="margin-top:6px"></div>
+      <p class="sec">Wenn du magst</p><div class="box fs">${f('cooked', 'Gewicht nach dem Kochen', d.cooked, 'g')}</div>
+      <p class="mut sm" style="margin-top:8px">Nur nötig, wenn du deine Portion später in Gramm abwiegst.</p>
+      <p class="warn" id="err" role="alert" style="margin-top:12px"></p>
+      <button class="cta" data-a="saverec">Rezept speichern</button>
+      ${rid ? '<button class="ghost" data-a="delfood">Rezept löschen</button>' : '<button class="ghost" data-a="drop">Entwurf verwerfen</button>'}</div>`];
   },
 
   food() {
@@ -285,10 +347,17 @@ const V = {
 };
 
 /* ---------- Teil-Aktualisierungen ---------- */
-const foodRow = y0 => { const x = db.fix[y0.id] || y0; shown[x.id] = x; const g = firstAmount(x), y = calc(x, g);
-  return `<div class="line"><button class="row" data-a="pick" data-id="${esc(x.id)}"><span class="t"><span>${esc(x.name)}</span><span class="mut sm">${x.brand ? esc(x.brand) + ' · ' : ''}${n1(g)} ${esc(x.unit)}${x.odd ? ' · <span class="warn">Werte prüfen</span>' : ''}</span></span>
+const foodRow = y0 => { const x = db.fix[y0.id] || db.custom.find(c => c.id === y0.id) || y0; shown[x.id] = x; const g = firstAmount(x), y = calc(x, g);
+  return `<div class="line"><button class="row" data-a="pick" data-id="${esc(x.id)}"><span class="t"><span>${esc(x.name)}</span><span class="mut sm">${x.brand ? esc(x.brand) + ' · ' : ''}${amt(x, g, firstPo(x))}${x.odd ? ' · <span class="warn">Werte prüfen</span>' : ''}</span></span>
     <span class="r"><span>${n0(y.kcal)}</span><span class="sm pr">${n0(y.p)} g P</span></span></button>
     <button class="ic" data-a="quick" data-id="${esc(x.id)}" aria-label="${esc(x.name)} direkt hinzufügen" style="margin-right:-8px"><span class="plus">${icon(I.plus, 18)}</span></button></div>`; };
+
+const sofar = items => items.length ? `${items.length} ${items.length === 1 ? 'Zutat' : 'Zutaten'} · ${n0(sum(items).kcal)} kcal` : 'Noch keine Zutaten';
+const four = x => `<div><b>${n0(x.kcal)}</b><span class="mut sm">kcal</span></div>` + [['P', 'Protein', x.p], ['C', 'Kohlenh.', x.c], ['F', 'Fett', x.f]].map(([c, l, v]) => `<div class="${c}"><b>${n0(v)} g</b><span class="lab">${l}</span></div>`).join('');
+function recSum() {
+  const d = draft(), n = num(d.n), t = sum(d.items);
+  $('#four').innerHTML = four(calc(t, n > 0 ? 100 / n : 0)); $('#err').textContent = '';
+}
 
 let timer, ctrl;
 function results() {
@@ -296,14 +365,15 @@ function results() {
   clearTimeout(timer); ctrl?.abort(); shown = {};
   const { day, meal } = route, q = (route.q || '').trim();
   const own = `<button class="link" data-a="newfood" style="margin-top:14px">Eigenes Lebensmittel anlegen</button>`;
-  const s = sum(mealItems(day, meal));
-  $('#msum').innerHTML = s.kcal ? `${n0(s.kcal)} kcal · ${macs(s)}` : 'Noch nichts eingetragen';
+  const s = sum(route.rec ? draft().items : mealItems(day, meal)), nr = db.custom.filter(x => x.rec).length;
+  $('#msum').innerHTML = route.rec ? sofar(draft().items) : s.kcal ? `${n0(s.kcal)} kcal · ${macs(s)}` : 'Noch nichts eingetragen';
   if (!q) {
-    const y = mealItems(shift(day, -1), meal);
-    const used = Object.values(db.used).sort((a, b) => b.t - a.t).map(u => u.food);
-    const favs = Object.values(db.favs), rest = used.filter(x => !db.favs[x.id]).slice(0, 25);
+    const y = route.rec ? [] : mealItems(shift(day, -1), meal);
+    const used = Object.values(db.used).sort((a, b) => b.t - a.t).map(u => u.food).filter(x => x.id !== route.rid);
+    const favs = Object.values(db.favs).filter(x => x.id !== route.rid), rest = used.filter(x => !db.favs[x.id]).slice(0, 25);
     const start = ['Haferflocken', 'Magerquark', 'Skyr, natur', 'Ei', 'Hähnchenbrust, roh', 'Reis, roh', 'Whey-Proteinpulver', 'Banane'].map(n => BASE_FOODS.find(x => x.name === n)).filter(x => !db.used[x.id] && !db.favs[x.id]);
     el.innerHTML = (y.length ? `<button class="box copy" data-a="copy">${icon(I.copy)}<span class="t"><b>Vom Vortag übernehmen</b><span class="mut sm">${esc(y.map(e => e.food.name).join(', '))}</span></span><span>${n0(sum(y).kcal)} kcal</span></button>` : '')
+      + (route.rec ? '' : `<button class="box copy" data-a="recipes">${icon(I.pot)}<span class="t"><b>Rezepte</b><span class="mut sm">${nr ? `${nr} gespeichert` : 'Einmal anlegen, dann nur noch die Portion eintragen'}</span></span>${icon(I.r, 18)}</button>`)
       + (favs.length ? `<p class="sec">Favoriten</p><div>${favs.map(foodRow).join('')}</div>` : '')
       + (rest.length ? `<p class="sec">Zuletzt gegessen</p><div>${rest.map(foodRow).join('')}</div>` : '')
       + (start.length && favs.length + rest.length < 8 ? `<p class="sec">Vorschläge</p><div>${start.map(foodRow).join('')}</div>` : '') + own;
@@ -325,13 +395,13 @@ function results() {
 }
 
 function preview() {
-  const g = num($('#g').value), ok = g > 0 && g <= 9999, x = calc(route.food, ok ? g : 0);
-  $('#four').innerHTML = `<div><b>${n0(x.kcal)}</b><span class="mut sm">kcal</span></div>` + [['P', 'Protein', x.p], ['C', 'Kohlenh.', x.c], ['F', 'Fett', x.f]].map(([c, l, v]) => `<div class="${c}"><b>${n0(v)} g</b><span class="lab">${l}</span></div>`).join('');
+  const g = amtG(), ok = g > 0 && g <= 9999, x = calc(route.food, ok ? g : 0);
+  $('#four').innerHTML = four(x); $('#ok').disabled = !ok;
+  document.querySelectorAll('[data-a=chip]').forEach(b => b.setAttribute('aria-pressed', Math.abs(Number(b.dataset.g) - g) < 0.01));
+  if (route.rec) return;
   const goal = goalOf(route.day), t = sum(getDay(route.day).items.filter(e => e.id !== route.entry));
   const k = goal.kcal - t.kcal - x.kcal, p = goal.p - t.p - x.p;
   $('#after').textContent = `Danach ${k >= 0 ? `${n0(k)} kcal übrig` : `${n0(-k)} kcal über dem Ziel`}, ${p > 0.5 ? `noch ${n0(p)} g Protein` : 'Proteinziel erreicht'}.`;
-  $('#ok').disabled = !ok;
-  document.querySelectorAll('[data-a=chip]').forEach(b => b.setAttribute('aria-pressed', Number(b.dataset.g) === g));
 }
 
 // Mifflin-St-Jeor × Aktivität, plus moderater Überschuss für Muskelaufbau
@@ -366,6 +436,7 @@ function render(keep) {
   setNav();
   if (route.v === 'add') results();
   if (route.v === 'amount') preview();
+  if (route.v === 'recipe') recSum();
   if (route.v === 'calc') calcResult();
   if (route.v === 'scan') startScan();
   if (route.v === 'check') checkVals();
@@ -381,8 +452,8 @@ const A = {
   kind() { const t = isTrain(route.day); mutDay(route.day).train = !t; save(); render(true); },
   open(d) { go({ v: 'add', day: route.day || today(), meal: d.m || mealNow(), q: '' }); },
   meal(d) { if (d.m !== route.meal) swap({ ...route, meal: d.m }); }, // Suchtext bleibt stehen
-  scan() { go({ v: 'scan', day: route.day, meal: route.meal }); },
-  adjust() { go({ v: 'check', day: route.day, meal: route.meal, entry: route.entry, food: route.food }); },
+  scan() { go({ v: 'scan', ...ctx() }); },
+  adjust() { go({ v: 'check', ...ctx(), entry: route.entry, food: route.food }); },
   take() {
     const v = checkVals(); if (!v) return;
     const food = { ...route.food, ...v, odd: false, fixed: today() }, { day, entry } = route;
@@ -390,25 +461,49 @@ const A = {
     const e = entry && getDay(day).items.find(x => x.id === entry); if (e) e.food = food;
     save(); nextFood = food; back(); toast('Nährwerte angepasst');
   },
-  rescan: () => swap({ v: 'scan', day: route.day, meal: route.meal }),
+  rescan: () => swap({ v: 'scan', ...ctx() }),
   refind: () => found(route.code),
-  scannew: () => swap({ v: 'food', day: route.day, meal: route.meal, name: route.name, code: route.code }),
+  scannew: () => swap({ v: 'food', ...ctx(), name: route.name, code: route.code }),
   torch() { const b = $('#torch'), on = b.getAttribute('aria-pressed') !== 'true'; torch?.(on).then(() => b.setAttribute('aria-pressed', on)).catch(() => toast('Das Licht lässt sich nicht einschalten')); },
   clear() { route.q = ''; history.replaceState(route, ''); $('#q').value = ''; $('#q').focus(); results(); },
-  pick(d) { const food = shown[d.id]; go({ v: 'amount', day: route.day, meal: route.meal, food, g: firstAmount(food) }); },
-  quick(d) { const x = shown[d.id], day = route.day, e = addItem(day, route.meal, x, firstAmount(x)); results(); added(day, [e], `${x.name} hinzugefügt`); },
-  copy() { const { day, meal } = route, es = mealItems(shift(day, -1), meal).map(e => addItem(day, meal, e.food, e.g)); back(); added(day, es, `${MEALS[meal]} übernommen`); },
-  edit(d) { const e = getDay(route.day).items.find(x => x.id === d.id); if (e) go({ v: 'amount', day: route.day, meal: e.meal, food: e.food, g: e.g, entry: e.id }); },
-  chip(d) { $('#g').value = inp(Number(d.g)); keepG(); preview(); },
+  pick(d) { go(toAmount(shown[d.id])); },
+  quick(d) { const x = shown[d.id]; if (route.rec) { addIng(x, firstAmount(x), firstPo(x)); return results(); } const day = route.day, e = addItem(day, route.meal, x, firstAmount(x), firstPo(x)); results(); added(day, [e], `${x.name} hinzugefügt`); },
+  copy() { const { day, meal } = route, es = mealItems(shift(day, -1), meal).map(e => addItem(day, meal, e.food, e.g, e.po)); back(); added(day, es, `${MEALS[meal]} übernommen`); },
+  edit(d) { const e = getDay(route.day).items.find(x => x.id === d.id); if (e) go({ v: 'amount', day: route.day, meal: e.meal, food: e.food, g: e.g, by: e.po ? 'po' : '', entry: e.id }); },
+  chip(d) { $('#g').value = shownG(Number(d.g)); keepG(); preview(); },
+  by(d) { keepG(); swap({ ...route, by: d.by }); },
   save() {
-    const g = num($('#g').value), { day, meal, food, entry } = route; if (!(g > 0 && g <= 9999)) return;
-    if (entry) { const e = getDay(day).items.find(x => x.id === entry); if (e) { e.g = g; if (db.used[food.id]) db.used[food.id].g = g; save(); } toast('Gespeichert'); }
-    else added(day, [addItem(day, meal, food, g)], `${food.name} hinzugefügt`);
+    const g = amtG(), { day, meal, food, entry, ing, rec } = route, po = route.by ? Math.round(g / per(food) * 100) / 100 : 0; if (!(g > 0 && g <= 9999)) return;
+    if (rec) {
+      if (ing) { const d = draft(); d.items = d.items.map(i => i.id === ing ? { ...i, food, g, po } : i); save(); } else addIng(food, g, po);
+    } else if (entry) { const e = getDay(day).items.find(x => x.id === entry); if (e) { e.g = g; e.po = po; if (db.used[food.id]) Object.assign(db.used[food.id], { g, po }); save(); } toast('Gespeichert'); }
+    else added(day, [addItem(day, meal, food, g, po)], `${food.name} hinzugefügt`);
     clearQ = true; back();
   },
   del() { const { day, entry } = route, a = mutDay(day).items, i = a.findIndex(x => x.id === entry); if (i < 0) return back(); const [e] = a.splice(i, 1); save(); back(); toast('Eintrag gelöscht', () => mutDay(day).items.splice(i, 0, e)); },
-  fav() { const x = route.food; if (db.favs[x.id]) delete db.favs[x.id]; else db.favs[x.id] = x; save(); route.g = num($('#g').value) || route.g; render(true); },
-  newfood() { const q = (route.q || '').trim(); go({ v: 'food', day: route.day, meal: route.meal, name: /^\d+$/.test(q) ? '' : q, code: /^\d{8,14}$/.test(q) ? q : '' }); },
+  fav() { const x = route.food; if (db.favs[x.id]) delete db.favs[x.id]; else db.favs[x.id] = snap(x); save(); route.g = amtG() || route.g; render(true); },
+  recipes() { go({ v: 'recipes', day: route.day, meal: route.meal }); },
+  newrec() { go({ v: 'recipe', day: route.day, meal: route.meal }); },
+  editrec() { db.redraft = null; swap({ v: 'recipe', day: route.day, meal: route.meal, rid: route.food.id, entry: route.entry, g: route.g, by: route.by }); },
+  adding() { go({ v: 'add', ...ctx(), rec: true, q: '' }); },
+  ing(d) { const i = draft().items.find(x => x.id === d.id); if (i) go({ v: 'amount', ...ctx(), rec: true, ing: i.id, food: i.food, g: i.g, by: i.po ? 'po' : '' }); },
+  deling() { const d = draft(), k = d.items.findIndex(x => x.id === route.ing); if (k < 0) return back(); const [i] = d.items.splice(k, 1); save(); back(); toast('Zutat entfernt', () => d.items.splice(k, 0, i)); },
+  drop() { const d = db.draft; db.draft = null; save(); back(); toast('Entwurf verworfen', () => { db.draft = d; }); },
+  saverec() {
+    const d = draft(), name = d.name.trim(), n = num(d.n), cooked = String(d.cooked).trim() ? num(d.cooked) : 0;
+    const bad = !name ? 'Gib dem Rezept einen Namen.' : !d.items.length ? 'Füge mindestens eine Zutat hinzu.' : !(n > 0 && n <= 100) ? 'Trag ein, wie viele Portionen das Rezept ergibt.' : !Number.isFinite(cooked) ? 'Das Gewicht nach dem Kochen ist keine gültige Zahl.' : '';
+    const food = bad ? null : build({ id: d.id, name, items: d.items, n, cooked }), err = bad || (food.kcal > 950 ? 'Das Gewicht nach dem Kochen ist zu klein für diese Zutaten.' : '');
+    if (err) { $('#err').textContent = err; return; }
+    const { rid, entry, by } = route, is = db.custom.some(x => x.id === food.id), old = db.custom.find(x => x.id === food.id);
+    if (rid) db.redraft = null; else db.draft = null;
+    db.custom = is ? db.custom.map(x => x.id === food.id ? food : x) : [...db.custom, food];
+    keepRefs(food);
+    // Portionen bleiben Portionen, auch wenn eine jetzt mehr oder weniger wiegt
+    const g = !rid ? firstAmount(food) : by && old ? route.g / per(old) * per(food) : route.g;
+    const e = entry && getDay(route.day).items.find(x => x.id === entry); if (e) { e.food = snap(food); if (e.po) e.g = e.po * per(food); }
+    save(); swap({ v: 'amount', day: route.day, meal: route.meal, entry, food: snap(food), g, by: rid ? by : 'po' }); toast('Rezept gespeichert');
+  },
+  newfood() { const q = (route.q || '').trim(); go({ v: 'food', ...ctx(), name: /^\d+$/.test(q) ? '' : q, code: /^\d{8,14}$/.test(q) ? q : '' }); },
   editfood() { swap({ ...route, v: 'food', back: route }); },
   savefood() {
     const name = $('#fn').value.trim(), [kcal, p, c, f] = ['fk', 'fp', 'fc', 'ff'].map(i => num($('#' + i).value)), s = num($('#fs').value);
@@ -416,13 +511,12 @@ const A = {
     if (err) { $('#err').textContent = err; return; }
     const food = { id: route.food?.id || 'c:' + uid(), name, brand: '', kcal, p, c, f, unit: $('#fu').value, portions: s > 0 ? { '1 Portion': s } : {}, code: route.food?.code || route.code || '' };
     db.custom = [...db.custom.filter(x => x.id !== food.id), food];
-    if (db.used[food.id]) db.used[food.id].food = food;
-    if (db.favs[food.id]) db.favs[food.id] = food;
+    keepRefs(food);
     // Ein geöffneter Eintrag bekommt die korrigierten Werte, ältere Tage bleiben unverändert.
     const e = route.entry && getDay(route.day).items.find(x => x.id === route.entry); if (e) e.food = food;
-    save(); swap({ v: 'amount', day: route.day, meal: route.meal, entry: route.entry, food, g: route.g || firstAmount(food) });
+    save(); swap({ v: 'amount', ...ctx(), entry: route.entry, ing: route.ing, food, g: route.g || firstAmount(food) });
   },
-  delfood() { const id = route.food.id, o = db.custom.find(x => x.id === id), u = db.used[id], v = db.favs[id]; db.custom = db.custom.filter(x => x.id !== id); delete db.used[id]; delete db.favs[id]; delete db.fix[id]; save(); back(); toast('Lebensmittel gelöscht', () => { db.custom.push(o); if (u) db.used[id] = u; if (v) db.favs[id] = v; }); },
+  delfood() { const id = route.v === 'recipe' ? route.rid : route.food.id, o = db.custom.find(x => x.id === id), u = db.used[id], v = db.favs[id]; db.custom = db.custom.filter(x => x.id !== id); delete db.used[id]; delete db.favs[id]; delete db.fix[id]; save(); back(); toast(o?.rec ? 'Rezept gelöscht' : 'Lebensmittel gelöscht', () => { db.custom.push(o); if (u) db.used[id] = u; if (v) db.favs[id] = v; }); },
   week(d) { const n = Number(d.d); db.week = db.week.includes(n) ? db.week.filter(x => x !== n) : [...db.week, n]; save(); render(true); },
   calc: () => go({ v: 'calc' }),
   usecalc() { const s = suggest(); if (!s) return; db.goals = { train: s.train, rest: s.rest }; db.goalsSet = true; save(); back(); toast('Ziele übernommen'); },
@@ -433,13 +527,15 @@ const A = {
   import: () => $('#file').click(),
 };
 let clearQ = false;
-const keepG = () => { route.g = num($('#g').value) || 0; history.replaceState(route, ''); };
+const amtG = () => num($('#g').value) * (route.by ? per(route.food) : 1);
+const shownG = g => route.by ? inp2(g / per(route.food)) : inp(g);
+const keepG = () => { route.g = amtG() || 0; history.replaceState(route, ''); };
 const added = (day, es, msg) => toast(msg, () => { const ids = new Set(es.map(e => e.id)); db.days[day].items = db.days[day].items.filter(e => !ids.has(e.id)); });
 addEventListener('popstate', () => { if (nextFood && route.v === 'amount' && route.food.id === nextFood.id) { route.food = nextFood; history.replaceState(route, ''); render(); } nextFood = null; });
 addEventListener('popstate', () => { if (clearQ && route.v === 'add') { route.q = ''; history.replaceState(route, ''); render(); } clearQ = false; });
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a]?.(b.dataset); });
-document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal || e.target.dataset.val) e.target.select(); });
+document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal || e.target.dataset.val || (e.target.dataset.rec && e.target.dataset.rec !== 'name')) e.target.select(); });
 // iOS schiebt die Seite für die Tastatur hoch; danach wieder bündig an den Rand setzen
 $('#app').addEventListener('scroll', edge, { passive: true });
 // Beim Wischen durch die Trefferliste die Tastatur schließen, sonst verschiebt iOS die ganze Seite
@@ -451,6 +547,7 @@ document.addEventListener('input', e => {
   if (t.id === 'q') { route.q = t.value; history.replaceState(route, ''); results(); }
   else if (t.id === 'g') { keepG(); preview(); }
   else if (t.dataset.val) checkVals();
+  else if (t.dataset.rec) { draft()[t.dataset.rec] = t.value; save(); recSum(); }
   else if (t.dataset.goal) { const [d, k] = t.dataset.goal.split('.'), v = num(t.value); if (Number.isFinite(v)) { db.goals[d][k] = v; db.goalsSet = true; save(); $('#c-' + d).textContent = n0(carbs(db.goals[d])); } }
   else if (t.dataset.body) { db.body[t.dataset.body] = t.value; save(); calcResult(); }
 });
