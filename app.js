@@ -175,21 +175,21 @@ addEventListener('popstate', e => { route = e.state?.v ? e.state : { v: 'day', d
 // Die Leiste ist ein eigenes, festes Element und wird beim Seitenwechsel nicht neu gebaut
 function setNav() {
   const el = $('#nav'); el.hidden = route.v !== 'day' && route.v !== 'goals';
-  if (!el.firstChild) el.innerHTML = `<div><button data-a="tab" data-v="day">Tagebuch</button><button class="add" data-a="open" aria-label="Essen hinzufügen">${icon(I.plus, 28)}</button><button data-a="tab" data-v="goals">Ziele</button></div>`;
+  if (!el.firstChild) el.innerHTML = `<div><button data-a="tab" data-v="day">Tagebuch</button><button class="add" data-a="open" aria-label="Essen hinzufügen">${icon(I.plus, 24)}</button><button data-a="tab" data-v="goals">Ziele</button></div>`;
   el.querySelectorAll('[data-v]').forEach(b => b.dataset.v === route.v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
 }
 const head = (title, right = '') => `<div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${title}</h1></div>${right}</div>`;
 const macs = x => `<span class="pr">${n0(x.p)} g P</span> · ${n0(x.c)} g K · ${n0(x.f)} g F`;
 
+// Jede Ansicht liefert [feste Kopfzeile, scrollender Inhalt]
 const V = {
   day() {
     const k = route.day, g = goalOf(k), items = getDay(k).items, t = sum(items), left = g.kcal - t.kcal;
     const kc = { P: t.p * 4, C: t.c * 4, F: t.f * 9 }, tot = Math.max(g.kcal, kc.P + kc.C + kc.F, 1);
     const mac = (c, name, have, goal) => `<div class="${c}"><b>${n0(have)}</b><span class="lab">${name}</span><span class="of">von ${n0(goal)} g</span></div>`;
-    return `<div class="view">
-      <div class="day"><button class="ic" data-a="shift" data-n="-1" aria-label="Vorheriger Tag">${icon(I.l)}</button>
+    return [`<div class="day"><button class="ic" data-a="shift" data-n="-1" aria-label="Vorheriger Tag">${icon(I.l)}</button>
         <button data-a="today"><h1>${dayName(k)}</h1></button>
-        <button class="ic" data-a="shift" data-n="1" aria-label="Nächster Tag">${icon(I.r)}</button></div>
+        <button class="ic" data-a="shift" data-n="1" aria-label="Nächster Tag">${icon(I.r)}</button></div>`, `<div class="view">
       <section class="hero">
         <div class="herotop"><div class="big">${n0(Math.abs(left))}</div>
           <button class="kind" data-a="kind" aria-label="${isTrain(k) ? 'Trainingstag' : 'Ruhetag'}, tippen zum Wechseln">${isTrain(k) ? 'Training' : 'Ruhetag'}</button></div>
@@ -203,37 +203,35 @@ const V = {
           <button class="ic" data-a="open" data-m="${m}" aria-label="Zu ${name} hinzufügen"><span class="plus">${icon(I.plus, 18)}</span></button></div>
         ${es.map(e => { const x = calc(e.food, e.g); return `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span class="t"><span>${esc(e.food.name)}</span><span class="mut sm">${e.food.brand ? esc(e.food.brand) + ' · ' : ''}${n1(e.g)} ${esc(e.food.unit)}</span></span>
           <span class="r"><span>${n0(x.kcal)}</span><span class="sm pr">${n0(x.p)} g P</span></span></button>`; }).join('')}
-      </section>`; }).join('')}</div>`;
+      </section>`; }).join('')}</div>`];
   },
 
   add() {
-    return `<div class="view" style="padding-bottom:40px"><div class="sticky">
-      <div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${MEALS[route.meal]}</h1><p class="mut sm" id="msum"></p></div><button class="done" data-a="back">Fertig</button></div>
+    return [`<div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${MEALS[route.meal]}</h1><p class="mut sm" id="msum"></p></div><button class="done" data-a="back">Fertig</button></div>
       <div class="seg" role="group" aria-label="Mahlzeit wechseln">${Object.entries({ f: 'Frühstück', m: 'Mittag', a: 'Abend', s: 'Snacks' }).map(([m, l]) => `<button data-a="meal" data-m="${m}" aria-pressed="${m === route.meal}">${l}</button>`).join('')}</div>
-      <div class="search"><span class="mut">${icon(I.s, 20)}</span><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Suche oder Barcode-Nr." aria-label="Lebensmittel suchen" value="${esc(route.q || '')}"><button class="ic" data-a="clear" aria-label="Suche leeren">${icon(I.x, 18)}</button><button class="ic" data-a="scan" aria-label="Barcode scannen">${icon(I.scan, 26)}</button></div></div>
-      <div id="res"></div></div>`;
+      <div class="search"><span class="mut">${icon(I.s, 20)}</span><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Suche oder Barcode-Nr." aria-label="Lebensmittel suchen" value="${esc(route.q || '')}"><button class="ic" data-a="clear" aria-label="Suche leeren">${icon(I.x, 18)}</button><button class="ic" data-a="scan" aria-label="Barcode scannen">${icon(I.scan, 26)}</button></div>`, `<div class="view"><div id="res"></div></div>`];
   },
 
   scan() {
-    return `<div class="scan"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
+    return ["", `<div class="scan"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
       <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${MEALS[route.meal]}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
-      <div class="sbot" id="smsg" role="status"><p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p></div></div>`;
+      <div class="sbot" id="smsg" role="status"><p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p></div></div>`];
   },
 
   check() {
     const { food } = route;
     const row = (k, l, c, un) => `<label class="f ${c}"><span><span ${c ? 'class="lab" style="font-size:16px"' : ''}>${l}</span><span class="mut sm old" id="o-${k}"></span></span><input data-val="${k}" id="v-${k}" inputmode="decimal" autocomplete="off" value="${esc(inp(food[k]))}"><u>${un}</u></label>`;
-    return `<div class="view">${head('Nährwerte anpassen')}
+    return [head('Nährwerte anpassen'), `<div class="view">
       <p class="mut" style="margin:6px 0 12px">${esc(food.name)}, pro 100 ${esc(food.unit)}</p>
       <div class="box fs">${row('kcal', 'Kalorien', '', 'kcal')}${row('f', 'Fett', 'F', 'g')}${row('c', 'Kohlenhydrate', 'C', 'g')}${row('p', 'Protein', 'P', 'g')}</div>
       <p id="fit" role="status" style="margin-top:14px"></p>
-      <button class="cta" id="take" data-a="take">Werte übernehmen</button></div>`;
+      <button class="cta" id="take" data-a="take">Werte übernehmen</button></div>`];
   },
 
   amount() {
     const { food, g, entry } = route, own = db.custom.some(x => x.id === food.id);
     const chips = Object.entries({ [`100 ${food.unit}`]: 100, ...food.portions });
-    return `<div class="view">${head(esc(food.name), `<button class="ic" data-a="fav" aria-label="Favorit" aria-pressed="${!!db.favs[food.id]}"><span ${db.favs[food.id] ? 'class="fav"' : 'class="mut"'}>${icon(I.star)}</span></button>`)}
+    return [head(esc(food.name), `<button class="ic" data-a="fav" aria-label="Favorit" aria-pressed="${!!db.favs[food.id]}"><span ${db.favs[food.id] ? 'class="fav"' : 'class="mut"'}>${icon(I.star)}</span></button>`), `<div class="view">
       <div class="per"><p class="mut sm">${food.brand ? esc(food.brand) + ', ' : ''}pro 100 ${esc(food.unit)}${food.fixed ? ', von dir geprüft' : ''}<br><span class="vals">${n0(food.kcal)} kcal · ${n1(food.p)} g P · ${n1(food.c)} g K · ${n1(food.f)} g F</span></p>
       <button data-a="adjust">Nährwerte anpassen</button></div>
       ${food.odd ? '<p class="warn sm" style="margin-top:8px">Kalorien und Makros passen hier nicht zusammen. Vergleich sie kurz mit der Packung.</p>' : ''}
@@ -242,13 +240,13 @@ const V = {
       <div class="four" id="four"></div><p class="mut" id="after"></p>
       <button class="cta" id="ok" data-a="save">${entry ? 'Speichern' : `Zu ${MEALS[route.meal]} hinzufügen`}</button>
       ${entry ? '<button class="ghost" data-a="del">Eintrag löschen</button>' : ''}
-      ${own ? '<button class="ghost mut" data-a="editfood">Lebensmittel bearbeiten</button>' : ''}</div>`;
+      ${own ? '<button class="ghost mut" data-a="editfood">Lebensmittel bearbeiten</button>' : ''}</div>`];
   },
 
   food() {
     const x = route.food || { name: route.name || '' }, u = x.unit || 'g', por = Object.values(x.portions || {})[0];
     const f = (id, l, v, un) => `<label class="f"><span>${l}</span><input id="${id}" inputmode="decimal" autocomplete="off" value="${esc(inp(v))}"><u>${un}</u></label>`;
-    return `<div class="view">${head(route.food ? 'Lebensmittel bearbeiten' : 'Eigenes Lebensmittel')}
+    return [head(route.food ? 'Lebensmittel bearbeiten' : 'Eigenes Lebensmittel'), `<div class="view">
       <div class="box fs"><label class="f"><span>Name</span><input id="fn" class="w" maxlength="80" autocomplete="off" value="${esc(x.name)}"></label>
       <label class="f"><span>Einheit</span><select id="fu"><option value="g" ${u === 'g' ? 'selected' : ''}>Gramm</option><option value="ml" ${u === 'ml' ? 'selected' : ''}>Milliliter</option></select></label></div>
       <p class="sec">Nährwerte pro 100 g oder 100 ml</p>
@@ -256,14 +254,14 @@ const V = {
       <p class="sec">Wenn du magst</p><div class="box fs">${f('fs', 'Eine Portion hat', por, 'g/ml')}</div>
       <p class="warn" id="err" role="alert" style="margin-top:12px"></p>
       <button class="cta" data-a="savefood">Speichern</button>
-      ${route.food ? '<button class="ghost" data-a="delfood">Lebensmittel löschen</button>' : ''}</div>`;
+      ${route.food ? '<button class="ghost" data-a="delfood">Lebensmittel löschen</button>' : ''}</div>`];
   },
 
   goals() {
     const f = (t, id, l, v, un) => `<label class="f ${{ p: 'P', f: 'F' }[id] || ''}"><span ${id === 'kcal' ? '' : 'class="lab" style="font-size:16px"'}>${l}</span><input data-goal="${t}.${id}" inputmode="numeric" value="${esc(inp(v))}"><u>${un}</u></label>`;
     const block = (t, title) => { const g = db.goals[t]; return `<p class="sec">${title}</p><div class="box fs">${f(t, 'kcal', 'Kalorien', g.kcal, 'kcal')}${f(t, 'p', 'Protein', g.p, 'g')}${f(t, 'f', 'Fett', g.f, 'g')}
       <label class="f C"><span class="lab" style="font-size:16px">Kohlenhydrate</span><span class="mut">Rest: <b id="c-${t}">${n0(carbs(g))}</b> g</span></label></div>`; };
-    return `<div class="view"><h1 class="h">Ziele</h1>
+    return [`<div class="day solo"><h1>Ziele</h1></div>`, `<div class="view">
       <button class="box copy" data-a="calc" style="margin-top:0"><span class="t"><b>Ziele berechnen lassen</b><span class="mut sm">Für Muskelaufbau, aus Gewicht und Aktivität</span></span>${icon(I.r)}</button>
       ${block('train', 'Trainingstag')}${block('rest', 'Ruhetag')}
       <p class="sec">Wann trainierst du?</p>
@@ -272,17 +270,17 @@ const V = {
       <p class="mut sm" style="margin-bottom:10px">Deine Daten liegen nur auf diesem Gerät. Sichere sie ab und zu als Datei.</p>
       <div class="two"><button data-a="export">Daten sichern</button><button data-a="import">Wiederherstellen</button></div>
       <input type="file" id="file" accept=".json,application/json" hidden>
-      <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte.</p></div>`;
+      <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte.</p></div>`];
   },
 
   calc() {
     const b = db.body, f = (id, l, un) => `<label class="f"><span>${l}</span><input id="b-${id}" data-body="${id}" inputmode="decimal" value="${esc(b[id])}"><u>${un}</u></label>`;
     const opt = (v, l, c) => `<option value="${v}" ${v === c ? 'selected' : ''}>${l}</option>`;
-    return `<div class="view">${head('Ziele berechnen')}
+    return [head('Ziele berechnen'), `<div class="view">
       <div class="box fs">${f('kg', 'Gewicht', 'kg')}${f('cm', 'Größe', 'cm')}${f('age', 'Alter', 'J.')}
       <label class="f"><span>Formel für</span><select data-body="sex" id="b-sex">${opt('m', 'Männer', b.sex)}${opt('w', 'Frauen', b.sex)}</select></label>
       <label class="f"><span>Alltag</span><select data-body="act" id="b-act">${opt('1.4', 'Wenig Bewegung', b.act)}${opt('1.55', 'Sitzen + Gym', b.act)}${opt('1.7', 'Aktiv + Gym', b.act)}${opt('1.85', 'Sehr aktiv + Gym', b.act)}</select></label></div>
-      <div id="cres"></div></div>`;
+      <div id="cres"></div></div>`];
   },
 };
 
@@ -358,17 +356,20 @@ function toast(msg, undo) {
   el.classList.add('on'); tt = setTimeout(() => el.classList.remove('on'), undo ? 5000 : 2200);
 }
 
+// feine Linie unter der Kopfzeile, sobald Inhalt darunter verschwindet
+const edge = () => $('#top').classList.toggle('scrolled', $('#app').scrollTop > 2);
 function render(keep) {
   Scanner.stop();
   const box = $('#app'), y = box.scrollTop;
-  box.innerHTML = (V[route.v] || V.day)();
+  const [top, body] = (V[route.v] || V.day)();
+  $('#top').innerHTML = top; $('#top').hidden = !top; box.innerHTML = body;
   setNav();
   if (route.v === 'add') results();
   if (route.v === 'amount') preview();
   if (route.v === 'calc') calcResult();
   if (route.v === 'scan') startScan();
   if (route.v === 'check') checkVals();
-  box.scrollTop = keep === true ? y : 0;
+  box.scrollTop = keep === true ? y : 0; edge();
 }
 
 /* ---------- Aktionen ---------- */
@@ -440,6 +441,9 @@ addEventListener('popstate', () => { if (clearQ && route.v === 'add') { route.q 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a]?.(b.dataset); });
 document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal || e.target.dataset.val) e.target.select(); });
 // iOS schiebt die Seite für die Tastatur hoch; danach wieder bündig an den Rand setzen
+$('#app').addEventListener('scroll', edge, { passive: true });
+// Beim Wischen durch die Trefferliste die Tastatur schließen, sonst verschiebt iOS die ganze Seite
+$('#app').addEventListener('touchmove', () => { if (document.activeElement?.id === 'q') document.activeElement.blur(); }, { passive: true });
 document.addEventListener('focusout', () => setTimeout(() => { if (!/INPUT|SELECT/.test(document.activeElement?.tagName)) scrollTo(0, 0); }, 50));
 document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'g') A.save(); else if (e.target.id === 'q') e.target.blur(); });
 document.addEventListener('input', e => {
