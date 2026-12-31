@@ -33,7 +33,8 @@ const dayName = k => k === today() ? 'Heute' : k === shift(today(), -1) ? 'Geste
   : dparse(k).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
 const icon = (d, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 const I = { l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', s: 'M16.5 16.5L21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
-  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1' };
+  star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
+  scan: 'M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4M8 8v8M12 8v8M16 8v8' };
 
 const getDay = k => db.days[k] || { items: [] };
 const mutDay = k => (db.days[k] ||= { items: [] });
@@ -94,6 +95,52 @@ async function onlineSearch(q, signal) {
   return hits.map(fromOFF).filter(x => { if (!x) return false; const k = norm(x.name + x.brand) + Math.round(x.kcal); return !seen.has(k) && seen.add(k); }).slice(0, 20);
 }
 
+// Barcodes ohne führende Nullen vergleichen (UPC-A und EAN-13 sind sonst verschieden lang)
+const bare = c => String(c || '').replace(/^0+/, '');
+const codeOf = x => x.code || (x.id.startsWith('o:') ? x.id.slice(2) : '');
+function knownCode(c) {
+  const all = [...db.custom, ...Object.values(db.used).map(u => u.food), ...Object.values(db.favs)];
+  return all.find(x => codeOf(x) && bare(codeOf(x)) === bare(c));
+}
+async function lookup(code, signal) {
+  const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${code}?fields=${OFF_FIELDS}`, { signal });
+  if (!r.ok && r.status !== 404) throw new Error(r.status);
+  const p = (await r.json()).product;
+  return { food: p ? fromOFF(p) : null, name: p ? String(p.product_name_de || p.product_name || '') : '' };
+}
+
+/* ---------- Scannen ---------- */
+let torch = null;
+const smsg = (text, btns = []) => { const el = $('#smsg'); if (el) el.innerHTML = `<p>${esc(text)}</p>` + btns.map(([a, l]) => `<button class="cta" data-a="${a}">${l}</button>`).join(''); };
+async function startScan() {
+  const my = route;
+  try {
+    const cam = await Scanner.start($('#cam'), $('#frame'), c => { if (route === my) found(c); });
+    if (cam && route === my) { torch = cam.torch; $('#torch').hidden = !torch; }
+  } catch (e) {
+    if (route !== my) return;
+    $('.scan').classList.add('off');
+    smsg(e.name === 'NotAllowedError' ? 'Die App darf die Kamera nicht benutzen. Erlaube den Zugriff und versuch es nochmal, oder tipp die Nummer in die Suche.'
+      : 'Die Kamera ist gerade nicht verfügbar. Du kannst die Nummer unter dem Barcode auch in die Suche tippen.', [['rescan', 'Nochmal versuchen']]);
+  }
+}
+async function found(code) {
+  const my = route, use = food => swap({ v: 'amount', day: my.day, meal: my.meal, food, g: firstAmount(food) });
+  my.code = code; my.name = ''; torch = null; $('#torch').hidden = true;
+  $('.scan').classList.add('hit');
+  const own = knownCode(code); if (own) return use(own);
+  smsg('Barcode erkannt, suche Produkt …');
+  const c = new AbortController(), to = setTimeout(() => c.abort(), 12000);
+  try {
+    const r = await lookup(code, c.signal); if (route !== my) return;
+    if (r.food) return use(r.food);
+    my.name = r.name;
+    smsg(r.name ? `Für „${r.name}“ fehlen die Nährwerte. Trag sie einmal ein, dann kennt die App das Produkt.` : `Das Produkt ${code} ist noch nicht in der Datenbank. Leg es einmal an, dann kennt es die App.`, [['scannew', 'Selbst anlegen'], ['rescan', 'Anderes scannen']]);
+  } catch {
+    if (route === my) smsg('Die Produktdatenbank ist gerade nicht erreichbar.', [['refind', 'Nochmal versuchen'], ['scannew', 'Selbst anlegen']]);
+  } finally { clearTimeout(to); }
+}
+
 /* ---------- Navigation: history, damit die Zurück-Geste funktioniert ---------- */
 let route = history.state?.v ? history.state : { v: 'day', day: today() };
 history.replaceState(route, '');
@@ -141,8 +188,14 @@ const V = {
     return `<div class="view" style="padding-bottom:40px"><div class="sticky">
       <div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${MEALS[route.meal]}</h1><p class="mut sm" id="msum"></p></div><button class="done" data-a="back">Fertig</button></div>
       <div class="seg" role="group" aria-label="Mahlzeit wechseln">${Object.entries({ f: 'Frühstück', m: 'Mittag', a: 'Abend', s: 'Snacks' }).map(([m, l]) => `<button data-a="meal" data-m="${m}" aria-pressed="${m === route.meal}">${l}</button>`).join('')}</div>
-      <div class="search"><span class="mut">${icon(I.s, 20)}</span><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Suche oder Barcode-Nr." aria-label="Lebensmittel suchen" value="${esc(route.q || '')}"><button class="ic" data-a="clear" aria-label="Suche leeren">${icon(I.x, 18)}</button></div></div>
+      <div class="search"><span class="mut">${icon(I.s, 20)}</span><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" placeholder="Suche oder Barcode-Nr." aria-label="Lebensmittel suchen" value="${esc(route.q || '')}"><button class="ic" data-a="clear" aria-label="Suche leeren">${icon(I.x, 18)}</button><button class="ic" data-a="scan" aria-label="Barcode scannen">${icon(I.scan, 26)}</button></div></div>
       <div id="res"></div></div>`;
+  },
+
+  scan() {
+    return `<div class="scan"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
+      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${MEALS[route.meal]}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
+      <div class="sbot" id="smsg" role="status"><p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p></div></div>`;
   },
 
   amount() {
@@ -225,7 +278,7 @@ function results() {
       + (start.length && favs.length + rest.length < 8 ? `<p class="sec">Vorschläge</p><div>${start.map(foodRow).join('')}</div>` : '') + own;
     return;
   }
-  const code = /^\d{8,14}$/.test(q), loc = code ? [] : localSearch(q);
+  const code = /^\d{8,14}$/.test(q), loc = code ? [knownCode(q)].filter(Boolean) : localSearch(q);
   el.innerHTML = `<div style="margin-top:8px">${loc.map(foodRow).join('')}</div><div id="on">${q.length > 2 ? '<p class="sec">Suche Produkte …</p>' : ''}</div>${own}`;
   if (q.length < 3) return;
   timer = setTimeout(async () => {
@@ -273,11 +326,13 @@ function toast(msg, undo) {
 }
 
 function render(keep) {
+  Scanner.stop();
   const y = scrollY;
   $('#app').innerHTML = (V[route.v] || V.day)();
   if (route.v === 'add') results();
   if (route.v === 'amount') preview();
   if (route.v === 'calc') calcResult();
+  if (route.v === 'scan') startScan();
   scrollTo(0, keep === true ? y : 0);
 }
 
@@ -290,6 +345,11 @@ const A = {
   kind() { const t = isTrain(route.day); mutDay(route.day).train = !t; save(); render(true); },
   open(d) { go({ v: 'add', day: route.day || today(), meal: d.m, q: '' }); },
   meal(d) { if (d.m !== route.meal) swap({ ...route, meal: d.m }); }, // Suchtext bleibt stehen
+  scan() { go({ v: 'scan', day: route.day, meal: route.meal }); },
+  rescan: () => swap({ v: 'scan', day: route.day, meal: route.meal }),
+  refind: () => found(route.code),
+  scannew: () => swap({ v: 'food', day: route.day, meal: route.meal, name: route.name, code: route.code }),
+  torch() { const b = $('#torch'), on = b.getAttribute('aria-pressed') !== 'true'; torch?.(on).then(() => b.setAttribute('aria-pressed', on)).catch(() => toast('Das Licht lässt sich nicht einschalten')); },
   clear() { route.q = ''; history.replaceState(route, ''); $('#q').value = ''; $('#q').focus(); results(); },
   pick(d) { const food = shown[d.id]; go({ v: 'amount', day: route.day, meal: route.meal, food, g: firstAmount(food) }); },
   quick(d) { const x = shown[d.id], day = route.day, e = addItem(day, route.meal, x, firstAmount(x)); results(); added(day, [e], `${x.name} hinzugefügt`); },
@@ -304,13 +364,13 @@ const A = {
   },
   del() { const { day, entry } = route, a = mutDay(day).items, i = a.findIndex(x => x.id === entry); if (i < 0) return back(); const [e] = a.splice(i, 1); save(); back(); toast('Eintrag gelöscht', () => mutDay(day).items.splice(i, 0, e)); },
   fav() { const x = route.food; if (db.favs[x.id]) delete db.favs[x.id]; else db.favs[x.id] = x; save(); route.g = num($('#g').value) || route.g; render(true); },
-  newfood() { const q = (route.q || '').trim(); go({ v: 'food', day: route.day, meal: route.meal, name: /^\d+$/.test(q) ? '' : q }); },
+  newfood() { const q = (route.q || '').trim(); go({ v: 'food', day: route.day, meal: route.meal, name: /^\d+$/.test(q) ? '' : q, code: /^\d{8,14}$/.test(q) ? q : '' }); },
   editfood() { swap({ ...route, v: 'food', back: route }); },
   savefood() {
     const name = $('#fn').value.trim(), [kcal, p, c, f] = ['fk', 'fp', 'fc', 'ff'].map(i => num($('#' + i).value)), s = num($('#fs').value);
     const err = !name ? 'Gib dem Lebensmittel einen Namen.' : ![kcal, p, c, f].every(Number.isFinite) ? 'Trag alle vier Nährwerte ein, notfalls 0.' : p + c + f > 101 ? 'Protein, Kohlenhydrate und Fett ergeben zusammen mehr als 100 g.' : kcal > 950 ? 'Mehr als 950 kcal pro 100 g ist nicht möglich.' : '';
     if (err) { $('#err').textContent = err; return; }
-    const food = { id: route.food?.id || 'c:' + uid(), name, brand: '', kcal, p, c, f, unit: $('#fu').value, portions: s > 0 ? { '1 Portion': s } : {} };
+    const food = { id: route.food?.id || 'c:' + uid(), name, brand: '', kcal, p, c, f, unit: $('#fu').value, portions: s > 0 ? { '1 Portion': s } : {}, code: route.food?.code || route.code || '' };
     db.custom = [...db.custom.filter(x => x.id !== food.id), food];
     if (db.used[food.id]) db.used[food.id].food = food;
     if (db.favs[food.id]) db.favs[food.id] = food;
@@ -353,6 +413,10 @@ document.addEventListener('change', async e => {
 });
 // App lag über Nacht offen: beim Zurückkehren auf den neuen Tag springen
 let seen = today();
+document.addEventListener('visibilitychange', () => {
+  // Kamera im Hintergrund aus, beim Zurückkehren wieder an
+  if (route.v === 'scan' && !route.code) { if (document.hidden) Scanner.stop(); else render(); }
+});
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== seen) { if (route.v === 'day' && route.day === seen) swap({ v: 'day', day: today() }); seen = today(); } });
 
 render();

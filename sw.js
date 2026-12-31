@@ -1,6 +1,6 @@
 // Erst Netz, dann Cache: Updates sind sofort da, offline läuft die App trotzdem.
-const CACHE = 'happen-v1';
-const FILES = ['./', 'index.html', 'style.css', 'foods.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png'];
+const CACHE = 'happen-v2';
+const FILES = ['./', 'index.html', 'style.css', 'foods.js', 'scanner.js', 'app.js', 'manifest.webmanifest', 'icons/icon-180.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
 });
