@@ -141,46 +141,16 @@ async function found(code) {
   } finally { clearTimeout(to); }
 }
 
-/* ---------- Nährwerttabelle fotografieren ---------- */
-let shot = '';
-const setShot = u => { if (shot) URL.revokeObjectURL(shot); shot = u; };
-async function startTable() {
-  const my = route;
-  Ocr.load().catch(() => {}); // schon mal vorbereiten, während du zielst
-  try {
-    const cam = await Scanner.open($('#cam'), { width: 3840, height: 2160, zoom: 1.5 });
-    if (cam && route === my) { torch = cam.torch; $('#torch').hidden = !torch; $('#shut').disabled = false; }
-  } catch (e) {
-    if (route !== my) return;
-    $('.scan').classList.add('off');
-    smsg(e.name === 'NotAllowedError' ? 'Die App darf die Kamera nicht benutzen. Erlaube den Zugriff oder gib die Werte von Hand ein.' : 'Die Kamera ist gerade nicht verfügbar. Du kannst die Werte von Hand eingeben.', [['byhand', 'Von Hand eingeben'], ['reshoot', 'Nochmal versuchen']]);
-  }
-}
-async function shoot() {
-  const my = route, cv = Scanner.grab($('#cam'), $('#frame'), 6, 2400); if (!cv) return;
-  my.busy = true; Scanner.stop(); torch = null; $('#torch').hidden = true;
-  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9)); if (route !== my) return;
-  setShot(URL.createObjectURL(blob));
-  const im = document.createElement('img'); im.src = shot; im.alt = ''; im.className = 'still'; $('#frame').append(im);
-  $('.scan').classList.add('hit');
-  smsg('Lese die Tabelle …');
-  try {
-    const v = await Ocr.read(cv, n => { if (n && route === my) smsg('Schaue noch genauer hin …'); }); if (route !== my) return;
-    // Passt das Ergebnis nicht zusammen, stark abweichende Zahlen lieber leer lassen als Unsinn eintragen
-    if (!v.ok) for (const k of ['kcal', 'p', 'c', 'f']) if (v[k] !== null && Math.abs(v[k] - my.food[k]) > Math.max(k === 'kcal' ? 30 : 4, my.food[k] * 0.35)) v[k] = null;
-    if (['kcal', 'p', 'c', 'f'].filter(k => v[k] !== null).length < 1) return smsg('Auf dem Foto konnte ich die Nährwerte nicht sicher lesen. Mit mehr Licht und ohne Spiegelung klappt es oft besser.', [['reshoot', 'Neues Foto machen'], ['byhand', 'Von Hand eingeben']]);
-    swap({ ...my, v: 'check', busy: undefined, vals: { kcal: v.kcal, p: v.p, c: v.c, f: v.f } });
-  } catch (e) {
-    if (route === my) smsg(e.message === 'load' || e instanceof TypeError ? 'Die Texterkennung muss einmal mit Internet geladen werden.' : 'Das Auslesen hat nicht geklappt.', [['reshoot', 'Nochmal versuchen'], ['byhand', 'Von Hand eingeben']]);
-  }
-}
+/* ---------- Nährwerte anpassen ---------- */
+// Passen Kalorien und Makros zusammen? Ballaststoffe und Rundung erlauben etwas Spielraum.
+const fits = v => { const d = v.p * 4 + v.c * 4 + v.f * 9 - v.kcal; return d > 0 ? d <= Math.max(6, v.kcal * 0.05) : -d <= Math.max(7, v.kcal * 0.09); };
 const readVals = () => Object.fromEntries(['kcal', 'p', 'c', 'f'].map(k => [k, num($('#v-' + k).value)]));
 function checkVals() {
   const v = readVals(), old = route.food, miss = Object.values(v).some(x => !Number.isFinite(x));
-  for (const k in v) { const el = $('#o-' + k), same = Number.isFinite(v[k]) && Math.abs(v[k] - old[k]) < 0.05; el.textContent = !Number.isFinite(v[k]) ? `${route.hand ? 'fehlt' : 'nicht sicher erkannt'}, bisher ${n1(old[k])}` : same ? 'unverändert' : `bisher ${n1(old[k])}`; el.classList.toggle('neu', !same); }
+  for (const k in v) { const el = $('#o-' + k), same = Number.isFinite(v[k]) && Math.abs(v[k] - old[k]) < 0.05; el.textContent = !Number.isFinite(v[k]) ? `fehlt, bisher ${n1(old[k])}` : same ? '' : `bisher ${n1(old[k])}`; el.classList.toggle('neu', !same); }
   const bad = miss ? 'Ergänze bitte die fehlenden Werte.' : v.p + v.c + v.f > 101 ? 'Protein, Kohlenhydrate und Fett ergeben zusammen mehr als 100 g.' : v.kcal > 950 ? 'Mehr als 950 kcal pro 100 g ist nicht möglich.' : '';
-  const el = $('#fit'); el.className = bad || !Ocr.fits(v) ? 'warn' : 'mut';
-  el.textContent = bad || (Ocr.fits(v) ? 'Kalorien und Makros passen zusammen. Vergleich trotzdem kurz mit deinem Foto.' : 'Kalorien und Makros passen nicht ganz zusammen. Schau nochmal genau hin. Bei vielen Ballaststoffen, Süßstoffen oder Alkohol kann das aber stimmen.');
+  const el = $('#fit'); el.className = bad || !fits(v) ? 'warn' : 'mut';
+  el.textContent = bad || (fits(v) ? 'Kalorien und Makros passen zusammen.' : 'Kalorien und Makros passen nicht ganz zusammen. Schau nochmal genau hin. Bei vielen Ballaststoffen, Süßstoffen oder Alkohol kann das aber stimmen.');
   $('#take').disabled = !!bad;
   return bad ? null : v;
 }
@@ -202,16 +172,14 @@ const back = () => history.back();
 addEventListener('popstate', e => { route = e.state?.v ? e.state : { v: 'day', day: today() }; render(); });
 
 /* ---------- Ansichten ---------- */
-const nav = on => `<nav><div>
-  <button data-a="tab" data-v="day" ${on === 'day' ? 'aria-current="page"' : ''}>Tagebuch</button>
-  <button class="add" data-a="open" data-m="${mealNow()}" aria-label="Essen hinzufügen">${icon(I.plus, 28)}</button>
-  <button data-a="tab" data-v="goals" ${on === 'goals' ? 'aria-current="page"' : ''}>Ziele</button></div></nav>`;
+// Die Leiste ist ein eigenes, festes Element und wird beim Seitenwechsel nicht neu gebaut
+function setNav() {
+  const el = $('#nav'); el.hidden = route.v !== 'day' && route.v !== 'goals';
+  if (!el.firstChild) el.innerHTML = `<div><button data-a="tab" data-v="day">Tagebuch</button><button class="add" data-a="open" aria-label="Essen hinzufügen">${icon(I.plus, 28)}</button><button data-a="tab" data-v="goals">Ziele</button></div>`;
+  el.querySelectorAll('[data-v]').forEach(b => b.dataset.v === route.v ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
+}
 const head = (title, right = '') => `<div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${title}</h1></div>${right}</div>`;
 const macs = x => `<span class="pr">${n0(x.p)} g P</span> · ${n0(x.c)} g K · ${n0(x.f)} g F`;
-
-const camView = (title, msg, cls = '') => `<div class="scan ${cls}"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
-      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${title}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
-      <div class="sbot" id="smsg" role="status">${msg}</div></div>`;
 
 const V = {
   day() {
@@ -235,7 +203,7 @@ const V = {
           <button class="ic" data-a="open" data-m="${m}" aria-label="Zu ${name} hinzufügen"><span class="plus">${icon(I.plus, 18)}</span></button></div>
         ${es.map(e => { const x = calc(e.food, e.g); return `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span class="t"><span>${esc(e.food.name)}</span><span class="mut sm">${e.food.brand ? esc(e.food.brand) + ' · ' : ''}${n1(e.g)} ${esc(e.food.unit)}</span></span>
           <span class="r"><span>${n0(x.kcal)}</span><span class="sm pr">${n0(x.p)} g P</span></span></button>`; }).join('')}
-      </section>`; }).join('')}</div>${nav('day')}`;
+      </section>`; }).join('')}</div>`;
   },
 
   add() {
@@ -247,23 +215,19 @@ const V = {
   },
 
   scan() {
-    return camView(MEALS[route.meal], '<p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p>');
-  },
-
-  table() {
-    return camView('Nährwerttabelle', '<p>Halte die ganze Tabelle gerade und gut lesbar in den Rahmen.</p><button class="shut" id="shut" data-a="shoot" aria-label="Foto machen" disabled></button><button class="link" data-a="byhand">Von Hand eingeben</button>', 'tall');
+    return `<div class="scan"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
+      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${MEALS[route.meal]}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
+      <div class="sbot" id="smsg" role="status"><p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p></div></div>`;
   },
 
   check() {
-    const { food, vals: v, hand } = route, now = { kcal: food.kcal, p: food.p, c: food.c, f: food.f };
-    const row = (k, l, c, un) => `<label class="f ${c}"><span><span ${c ? 'class="lab" style="font-size:16px"' : ''}>${l}</span><span class="mut sm old" id="o-${k}"></span></span><input data-val="${k}" id="v-${k}" inputmode="decimal" autocomplete="off" value="${esc(inp(hand ? now[k] : v[k] ?? NaN))}"><u>${un}</u></label>`;
-    return `<div class="view" style="padding-bottom:40px">${head('Nährwerte prüfen')}
-      ${shot ? `<img class="shot" src="${shot}" alt="Dein Foto der Nährwerttabelle">` : ''}
-      <p class="mut" style="margin:14px 0 10px">${esc(food.name)}, pro 100 ${esc(food.unit)}</p>
-      <div class="box fs">${row('kcal', 'Kalorien', '', 'kcal')}${row('p', 'Protein', 'P', 'g')}${row('c', 'Kohlenhydrate', 'C', 'g')}${row('f', 'Fett', 'F', 'g')}</div>
+    const { food } = route;
+    const row = (k, l, c, un) => `<label class="f ${c}"><span><span ${c ? 'class="lab" style="font-size:16px"' : ''}>${l}</span><span class="mut sm old" id="o-${k}"></span></span><input data-val="${k}" id="v-${k}" inputmode="decimal" autocomplete="off" value="${esc(inp(food[k]))}"><u>${un}</u></label>`;
+    return `<div class="view">${head('Nährwerte anpassen')}
+      <p class="mut" style="margin:6px 0 12px">${esc(food.name)}, pro 100 ${esc(food.unit)}</p>
+      <div class="box fs">${row('kcal', 'Kalorien', '', 'kcal')}${row('f', 'Fett', 'F', 'g')}${row('c', 'Kohlenhydrate', 'C', 'g')}${row('p', 'Protein', 'P', 'g')}</div>
       <p id="fit" role="status" style="margin-top:14px"></p>
-      <button class="cta" id="take" data-a="take">Werte übernehmen</button>
-      <button class="ghost" data-a="reshoot">${hand ? 'Tabelle fotografieren' : 'Neues Foto machen'}</button></div>`;
+      <button class="cta" id="take" data-a="take">Werte übernehmen</button></div>`;
   },
 
   amount() {
@@ -308,7 +272,7 @@ const V = {
       <p class="mut sm" style="margin-bottom:10px">Deine Daten liegen nur auf diesem Gerät. Sichere sie ab und zu als Datei.</p>
       <div class="two"><button data-a="export">Daten sichern</button><button data-a="import">Wiederherstellen</button></div>
       <input type="file" id="file" accept=".json,application/json" hidden>
-      <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte. Texterkennung: Tesseract (Apache 2.0).</p></div>${nav('goals')}`;
+      <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte.</p></div>`;
   },
 
   calc() {
@@ -396,16 +360,15 @@ function toast(msg, undo) {
 
 function render(keep) {
   Scanner.stop();
-  const y = scrollY;
-  $('#app').innerHTML = (V[route.v] || V.day)();
+  const box = $('#app'), y = box.scrollTop;
+  box.innerHTML = (V[route.v] || V.day)();
+  setNav();
   if (route.v === 'add') results();
   if (route.v === 'amount') preview();
   if (route.v === 'calc') calcResult();
   if (route.v === 'scan') startScan();
-  if (route.v === 'table') startTable();
   if (route.v === 'check') checkVals();
-  if (route.v !== 'check' && route.v !== 'table') setShot('');
-  scrollTo(0, keep === true ? y : 0);
+  box.scrollTop = keep === true ? y : 0;
 }
 
 /* ---------- Aktionen ---------- */
@@ -415,13 +378,10 @@ const A = {
   shift: d => swap({ v: 'day', day: shift(route.day, Number(d.n)) }),
   today: () => swap({ v: 'day', day: today() }),
   kind() { const t = isTrain(route.day); mutDay(route.day).train = !t; save(); render(true); },
-  open(d) { go({ v: 'add', day: route.day || today(), meal: d.m, q: '' }); },
+  open(d) { go({ v: 'add', day: route.day || today(), meal: d.m || mealNow(), q: '' }); },
   meal(d) { if (d.m !== route.meal) swap({ ...route, meal: d.m }); }, // Suchtext bleibt stehen
   scan() { go({ v: 'scan', day: route.day, meal: route.meal }); },
-  adjust() { go({ v: 'table', day: route.day, meal: route.meal, entry: route.entry, food: route.food }); },
-  shoot() { if (!route.busy) shoot(); },
-  reshoot() { setShot(''); swap({ v: 'table', day: route.day, meal: route.meal, entry: route.entry, food: route.food }); },
-  byhand() { swap({ v: 'check', day: route.day, meal: route.meal, entry: route.entry, food: route.food, vals: {}, hand: true }); },
+  adjust() { go({ v: 'check', day: route.day, meal: route.meal, entry: route.entry, food: route.food }); },
   take() {
     const v = checkVals(); if (!v) return;
     const food = { ...route.food, ...v, odd: false, fixed: today() }, { day, entry } = route;
@@ -479,6 +439,8 @@ addEventListener('popstate', () => { if (clearQ && route.v === 'add') { route.q 
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a]?.(b.dataset); });
 document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal || e.target.dataset.val) e.target.select(); });
+// iOS schiebt die Seite für die Tastatur hoch; danach wieder bündig an den Rand setzen
+document.addEventListener('focusout', () => setTimeout(() => { if (!/INPUT|SELECT/.test(document.activeElement?.tagName)) scrollTo(0, 0); }, 50));
 document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'g') A.save(); else if (e.target.id === 'q') e.target.blur(); });
 document.addEventListener('input', e => {
   const t = e.target;
@@ -500,7 +462,7 @@ document.addEventListener('change', async e => {
 let seen = today();
 document.addEventListener('visibilitychange', () => {
   // Kamera im Hintergrund aus, beim Zurückkehren wieder an
-  if ((route.v === 'scan' && !route.code) || (route.v === 'table' && !route.busy)) { if (document.hidden) Scanner.stop(); else render(); }
+  if (route.v === 'scan' && !route.code) { if (document.hidden) Scanner.stop(); else render(); }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== seen) { if (route.v === 'day' && route.day === seen) swap({ v: 'day', day: today() }); seen = today(); } });
 

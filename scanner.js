@@ -144,5 +144,5 @@ const Scanner = (() => {
     tick();
     return cam;
   }
-  return { read, start, open, grab, stop, active: () => !!stream };
+  return { read, start, stop };
 })();
