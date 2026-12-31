@@ -19,7 +19,7 @@ svg{display:block}
 #top::after{content:"";position:absolute;left:50%;bottom:0;width:100vw;height:1px;transform:translateX(-50%);background:var(--line);opacity:0;transition:opacity .15s}
 #top.scrolled::after{opacity:1}
 .mut{color:var(--mut)}.sm{font-size:14px}
-.P{--k:var(--p)}.C{--k:var(--c)}.F{--k:var(--f)}
+.P{--k:var(--p)}.C{--k:var(--c)}.F{--k:var(--f)}.U{--k:#8b857a}
 
 .day{display:flex;align-items:center;justify-content:space-between}
 .day.solo{justify-content:center;min-height:44px}
@@ -133,3 +133,7 @@ label.f u{width:34px;text-decoration:none;color:var(--mut);font-size:15px}
 .per button{flex:none;min-height:44px;padding:0 14px;border-radius:14px;background:var(--card);font-size:14px;font-weight:600}
 .old{display:block}.neu{color:var(--c)}
 .seg.two2{grid-template-columns:1fr 1fr;background:var(--card);border-radius:14px;padding:3px;margin:18px 0 0}
+.tiles{margin-top:14px}
+.tiles .box{display:flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:0 10px;font-weight:600}
+.amt.kc{margin-bottom:10px}
+.amt.kc input{width:4.3ch}

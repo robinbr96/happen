@@ -33,7 +33,7 @@ const today = () => dkey(new Date());
 const dayName = k => k === today() ? 'Heute' : k === shift(today(), -1) ? 'Gestern' : k === shift(today(), 1) ? 'Morgen'
   : dparse(k).toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'long' });
 const icon = (d, s = 22) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-const I = { pot: 'M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6V3M15 6V3', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', s: 'M16.5 16.5L21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
+const I = { pen: 'M4 20h4L19 9l-4-4L4 16zM13 7l4 4', pot: 'M4 10h16v6a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4zM2 10h20M9 6V3M15 6V3', l: 'M15 5l-7 7 7 7', r: 'M9 5l7 7-7 7', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', s: 'M16.5 16.5L21 21M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0z',
   star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.500 9.700l5.900-.8z', copy: 'M9 9h11v11H9zM5 15H4V4h11v1',
   scan: 'M3 8V4h4M17 4h4v4M21 16v4h-4M7 20H3v-4M8 8v8M12 8v8M16 8v8' };
 
@@ -56,7 +56,10 @@ function build({ id, name, items, n, cooked }) {
   const t = sum(items), g = cooked || items.reduce((a, i) => a + i.g, 0), h = 100 / g;
   return { id, name, brand: '', rec: true, unit: 'g', kcal: t.kcal * h, p: t.p * h, c: t.c * h, f: t.f * h, portions: { '1 Portion': g / n }, items, n, cooked };
 }
-const amt = (food, g, po) => po ? `${n2(po)} ${po === 1 ? 'Portion' : 'Portionen'}` : `${n1(g)} ${esc(food.unit)}`;
+// Manueller Eintrag: food.quick, Werte gelten für g = 100. Nicht angegebene Makros sind null, nicht 0.
+const noMac = food => food.p === null && food.c === null && food.f === null;
+const open4 = e => e.food.quick ? Math.max(0, e.food.kcal - e.food.p * 4 - e.food.c * 4 - e.food.f * 9) : 0; // kcal ohne bekannte Makros
+const amt = (food, g, po) => food.quick ? (noMac(food) ? 'Nur Kalorien' : 'Manuell eingetragen') : po ? `${n2(po)} ${po === 1 ? 'Portion' : 'Portionen'}` : `${n1(g)} ${esc(food.unit)}`;
 const n2 = x => x.toLocaleString('de-DE', { maximumFractionDigits: 2 });
 const firstPo = food => food.rec ? db.used[food.id] ? db.used[food.id].po || 0 : 1 : 0;
 const firstAmount = food => firstPo(food) * per(food) || db.used[food.id]?.g || per(food);
@@ -80,7 +83,7 @@ function addIng(food, g, po) { const d = draft(), i = { id: uid(), food: snap(fo
 function addItem(day, meal, full, g, po) {
   const food = snap(full), e = { id: uid(), meal, food, g, ...(po ? { po } : {}) };
   mutDay(day).items.push(e);
-  db.used[food.id] = { food, g, po, n: (db.used[food.id]?.n || 0) + 1, t: Date.now() };
+  if (!food.quick) db.used[food.id] = { food, g, po, n: (db.used[food.id]?.n || 0) + 1, t: Date.now() };
   save();
   return e;
 }
@@ -222,7 +225,7 @@ const macs = x => `<span class="pr">${n0(x.p)} g P</span> · ${n0(x.c)} g K · $
 const V = {
   day() {
     const k = route.day, g = goalOf(k), items = getDay(k).items, t = sum(items), left = g.kcal - t.kcal;
-    const kc = { P: t.p * 4, C: t.c * 4, F: t.f * 9 }, tot = Math.max(g.kcal, kc.P + kc.C + kc.F, 1);
+    const kc = { P: t.p * 4, C: t.c * 4, F: t.f * 9, U: items.reduce((a, e) => a + open4(e), 0) }, tot = Math.max(g.kcal, kc.P + kc.C + kc.F + kc.U, 1);
     const mac = (c, name, have, goal) => `<div class="${c}"><b>${n0(have)}</b><span class="lab">${name}</span><span class="of">von ${n0(goal)} g</span></div>`;
     return [`<div class="day"><button class="ic" data-a="shift" data-n="-1" aria-label="Vorheriger Tag">${icon(I.l)}</button>
         <button data-a="today"><h1>${dayName(k)}</h1></button>
@@ -231,15 +234,16 @@ const V = {
         <div class="herotop"><div class="big">${n0(Math.abs(left))}</div>
           <button class="kind" data-a="kind" aria-label="${isTrain(k) ? 'Trainingstag' : 'Ruhetag'}, tippen zum Wechseln">${isTrain(k) ? 'Training' : 'Ruhetag'}</button></div>
         <p class="sub">kcal ${left >= 0 ? 'übrig' : 'über dem Ziel'} <span class="mut">· ${n0(t.kcal)} von ${n0(g.kcal)}</span></p>
-        <div class="stack" aria-hidden="true">${['P', 'C', 'F'].map(m => `<i class="${m}" style="width:${kc[m] / tot * 100}%"></i>`).join('')}</div>
+        <div class="stack" aria-hidden="true">${['P', 'C', 'F', 'U'].map(m => `<i class="${m}" style="width:${kc[m] / tot * 100}%"></i>`).join('')}</div>
         <div class="mac">${mac('P', 'Protein', t.p, g.p)}${mac('C', 'Kohlenh.', t.c, g.c)}${mac('F', 'Fett', t.f, g.f)}</div>
+        ${kc.U >= 1 ? `<p class="lab U mut" style="margin-top:14px">${n0(kc.U)} kcal ohne Angabe der Makros</p>` : ''}
         ${db.goalsSet ? '' : `<button class="link" data-a="tab" data-v="goals" style="margin-top:14px">Das sind Beispielziele. Eigene festlegen</button>`}
       </section>
       ${Object.entries(MEALS).map(([m, name]) => { const es = mealItems(k, m); return `<section class="meal">
         <div class="mh"><h2>${name}</h2>${es.length ? `<span class="mut">${n0(sum(es).kcal)} kcal</span>` : ''}
           <button class="ic" data-a="open" data-m="${m}" aria-label="Zu ${name} hinzufügen"><span class="plus">${icon(I.plus, 18)}</span></button></div>
         ${es.map(e => { const x = calc(e.food, e.g); return `<button class="row" data-a="edit" data-id="${esc(e.id)}"><span class="t"><span>${esc(e.food.name)}</span><span class="mut sm">${e.food.brand ? esc(e.food.brand) + ' · ' : ''}${amt(e.food, e.g, e.po)}</span></span>
-          <span class="r"><span>${n0(x.kcal)}</span><span class="sm pr">${n0(x.p)} g P</span></span></button>`; }).join('')}
+          <span class="r"><span>${n0(x.kcal)}</span>${e.food.p === null ? '' : `<span class="sm pr">${n0(x.p)} g P</span>`}</span></button>`; }).join('')}
       </section>`; }).join('')}</div>`];
   },
 
@@ -280,6 +284,20 @@ const V = {
       ${ing ? '<button class="ghost" data-a="deling">Zutat entfernen</button>' : ''}
       ${entry ? '<button class="ghost" data-a="del">Eintrag löschen</button>' : ''}
       ${own && !food.rec ? '<button class="ghost mut" data-a="editfood">Lebensmittel bearbeiten</button>' : ''}</div>`];
+  },
+
+  kcal() {
+    const { entry, food: x = { name: route.name || '', p: null, c: null, f: null } } = route;
+    const f = (k, c, l) => `<label class="f ${c}"><span class="lab" style="font-size:16px">${l}</span><input data-kc="${k}" inputmode="decimal" autocomplete="off" maxlength="5" value="${esc(x[k] === null ? '' : inp(x[k]))}"><u>g</u></label>`;
+    return [head('Nur Kalorien'), `<div class="view">
+      <div class="amt kc"><input id="kc" inputmode="numeric" autocomplete="off" maxlength="4" value="${esc(x.kcal ?? '')}" aria-label="Kalorien"><span>kcal</span></div>
+      <p class="mut" id="after" role="status" style="text-align:center;min-height:24px"></p>
+      <button class="cta" id="ok" data-a="savekcal">${entry ? 'Speichern' : `Zu ${MEALS[route.meal]} hinzufügen`}</button>
+      <p class="sec" style="margin-top:26px">Wenn du magst</p>
+      <div class="box fs"><label class="f"><span>Name</span><input id="kn" class="w" maxlength="80" autocomplete="off" placeholder="z. B. Kantine" value="${esc(x.name)}"></label>
+      ${f('p', 'P', 'Protein')}${f('c', 'C', 'Kohlenhydrate')}${f('f', 'F', 'Fett')}</div>
+      <p class="warn sm" id="err" role="status" style="margin-top:10px"></p>
+      ${entry ? '<button class="ghost" data-a="del">Eintrag löschen</button>' : ''}</div>`];
   },
 
   recipes() {
@@ -354,6 +372,13 @@ const foodRow = y0 => { const x = db.fix[y0.id] || db.custom.find(c => c.id === 
 
 const sofar = items => items.length ? `${items.length} ${items.length === 1 ? 'Zutat' : 'Zutaten'} · ${n0(sum(items).kcal)} kcal` : 'Noch keine Zutaten';
 const four = x => `<div><b>${n0(x.kcal)}</b><span class="mut sm">kcal</span></div>` + [['P', 'Protein', x.p], ['C', 'Kohlenh.', x.c], ['F', 'Fett', x.f]].map(([c, l, v]) => `<div class="${c}"><b>${n0(v)} g</b><span class="lab">${l}</span></div>`).join('');
+const readKcal = () => ({ kcal: Number($('#kc').value.replace(/\D/g, '')), ...Object.fromEntries(['p', 'c', 'f'].map(k => { const x = num($(`[data-kc=${k}]`).value); return [k, Number.isFinite(x) ? x : null]; })) });
+function kcalInfo() {
+  const v = readKcal(), k = goalOf(route.day).kcal - sum(getDay(route.day).items.filter(e => e.id !== route.entry)).kcal - v.kcal, m = v.p * 4 + v.c * 4 + v.f * 9;
+  $('#ok').disabled = !v.kcal;
+  $('#after').textContent = v.kcal ? `Danach ${n0(Math.abs(k))} kcal ${k >= 0 ? 'übrig' : 'über dem Ziel'}` : '';
+  $('#err').textContent = v.kcal && m > v.kcal * 1.1 + 5 ? `Die Makros ergeben zusammen schon ${n0(m)} kcal. Schau nochmal kurz drüber.` : '';
+}
 function recSum() {
   const d = draft(), n = num(d.n), t = sum(d.items);
   $('#four').innerHTML = four(calc(t, n > 0 ? 100 / n : 0)); $('#err').textContent = '';
@@ -364,8 +389,8 @@ function results() {
   const el = $('#res'); if (!el) return;
   clearTimeout(timer); ctrl?.abort(); shown = {};
   const { day, meal } = route, q = (route.q || '').trim();
-  const own = `<button class="link" data-a="newfood" style="margin-top:14px">Eigenes Lebensmittel anlegen</button>`;
-  const s = sum(route.rec ? draft().items : mealItems(day, meal)), nr = db.custom.filter(x => x.rec).length;
+  const own = `<button class="link" data-a="newfood" style="margin-top:14px">Eigenes Lebensmittel anlegen</button>${q && !route.rec ? '<br><button class="link" data-a="kcal">Nur Kalorien eintragen</button>' : ''}`;
+  const s = sum(route.rec ? draft().items : mealItems(day, meal));
   $('#msum').innerHTML = route.rec ? sofar(draft().items) : s.kcal ? `${n0(s.kcal)} kcal · ${macs(s)}` : 'Noch nichts eingetragen';
   if (!q) {
     const y = route.rec ? [] : mealItems(shift(day, -1), meal);
@@ -373,7 +398,7 @@ function results() {
     const favs = Object.values(db.favs).filter(x => x.id !== route.rid), rest = used.filter(x => !db.favs[x.id]).slice(0, 25);
     const start = ['Haferflocken', 'Magerquark', 'Skyr, natur', 'Ei', 'Hähnchenbrust, roh', 'Reis, roh', 'Whey-Proteinpulver', 'Banane'].map(n => BASE_FOODS.find(x => x.name === n)).filter(x => !db.used[x.id] && !db.favs[x.id]);
     el.innerHTML = (y.length ? `<button class="box copy" data-a="copy">${icon(I.copy)}<span class="t"><b>Vom Vortag übernehmen</b><span class="mut sm">${esc(y.map(e => e.food.name).join(', '))}</span></span><span>${n0(sum(y).kcal)} kcal</span></button>` : '')
-      + (route.rec ? '' : `<button class="box copy" data-a="recipes">${icon(I.pot)}<span class="t"><b>Rezepte</b><span class="mut sm">${nr ? `${nr} gespeichert` : 'Einmal anlegen, dann nur noch die Portion eintragen'}</span></span>${icon(I.r, 18)}</button>`)
+      + (route.rec ? '' : `<div class="two tiles"><button class="box" data-a="recipes">${icon(I.pot)}Rezepte</button><button class="box" data-a="kcal">${icon(I.pen)}Nur Kalorien</button></div>`)
       + (favs.length ? `<p class="sec">Favoriten</p><div>${favs.map(foodRow).join('')}</div>` : '')
       + (rest.length ? `<p class="sec">Zuletzt gegessen</p><div>${rest.map(foodRow).join('')}</div>` : '')
       + (start.length && favs.length + rest.length < 8 ? `<p class="sec">Vorschläge</p><div>${start.map(foodRow).join('')}</div>` : '') + own;
@@ -437,6 +462,7 @@ function render(keep) {
   if (route.v === 'add') results();
   if (route.v === 'amount') preview();
   if (route.v === 'recipe') recSum();
+  if (route.v === 'kcal') kcalInfo();
   if (route.v === 'calc') calcResult();
   if (route.v === 'scan') startScan();
   if (route.v === 'check') checkVals();
@@ -469,7 +495,7 @@ const A = {
   pick(d) { go(toAmount(shown[d.id])); },
   quick(d) { const x = shown[d.id]; if (route.rec) { addIng(x, firstAmount(x), firstPo(x)); return results(); } const day = route.day, e = addItem(day, route.meal, x, firstAmount(x), firstPo(x)); results(); added(day, [e], `${x.name} hinzugefügt`); },
   copy() { const { day, meal } = route, es = mealItems(shift(day, -1), meal).map(e => addItem(day, meal, e.food, e.g, e.po)); back(); added(day, es, `${MEALS[meal]} übernommen`); },
-  edit(d) { const e = getDay(route.day).items.find(x => x.id === d.id); if (e) go({ v: 'amount', day: route.day, meal: e.meal, food: e.food, g: e.g, by: e.po ? 'po' : '', entry: e.id }); },
+  edit(d) { const e = getDay(route.day).items.find(x => x.id === d.id); if (e?.food.quick) go({ v: 'kcal', day: route.day, meal: e.meal, food: e.food, entry: e.id }); else if (e) go({ v: 'amount', day: route.day, meal: e.meal, food: e.food, g: e.g, by: e.po ? 'po' : '', entry: e.id }); },
   chip(d) { $('#g').value = shownG(Number(d.g)); keepG(); preview(); },
   by(d) { keepG(); swap({ ...route, by: d.by }); },
   save() {
@@ -482,6 +508,14 @@ const A = {
   },
   del() { const { day, entry } = route, a = mutDay(day).items, i = a.findIndex(x => x.id === entry); if (i < 0) return back(); const [e] = a.splice(i, 1); save(); back(); toast('Eintrag gelöscht', () => mutDay(day).items.splice(i, 0, e)); },
   fav() { const x = route.food; if (db.favs[x.id]) delete db.favs[x.id]; else db.favs[x.id] = snap(x); save(); route.g = amtG() || route.g; render(true); },
+  kcal() { const q = (route.q || '').trim(); go({ v: 'kcal', day: route.day, meal: route.meal, name: /^\d+$/.test(q) ? '' : q }); $('#kc').focus(); },
+  savekcal() {
+    const v = readKcal(), { day, meal, entry } = route; if (!v.kcal) return;
+    const food = { id: route.food?.id || 'k:' + uid(), name: $('#kn').value.trim() || 'Manueller Eintrag', brand: '', quick: true, unit: 'g', portions: {}, ...v };
+    if (entry) { const e = getDay(day).items.find(x => x.id === entry); if (e) e.food = food; save(); toast('Gespeichert'); }
+    else added(day, [addItem(day, meal, food, 100)], `${n0(v.kcal)} kcal hinzugefügt`);
+    clearQ = true; back();
+  },
   recipes() { go({ v: 'recipes', day: route.day, meal: route.meal }); },
   newrec() { go({ v: 'recipe', day: route.day, meal: route.meal }); },
   editrec() { db.redraft = null; swap({ v: 'recipe', day: route.day, meal: route.meal, rid: route.food.id, entry: route.entry, g: route.g, by: route.by }); },
@@ -535,17 +569,18 @@ addEventListener('popstate', () => { if (nextFood && route.v === 'amount' && rou
 addEventListener('popstate', () => { if (clearQ && route.v === 'add') { route.q = ''; history.replaceState(route, ''); render(); } clearQ = false; });
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a]?.(b.dataset); });
-document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal || e.target.dataset.val || (e.target.dataset.rec && e.target.dataset.rec !== 'name')) e.target.select(); });
+document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.id === 'kc' || e.target.dataset.kc || e.target.dataset.goal || e.target.dataset.val || (e.target.dataset.rec && e.target.dataset.rec !== 'name')) e.target.select(); });
 // iOS schiebt die Seite für die Tastatur hoch; danach wieder bündig an den Rand setzen
 $('#app').addEventListener('scroll', edge, { passive: true });
 // Beim Wischen durch die Trefferliste die Tastatur schließen, sonst verschiebt iOS die ganze Seite
 $('#app').addEventListener('touchmove', () => { if (document.activeElement?.id === 'q') document.activeElement.blur(); }, { passive: true });
 document.addEventListener('focusout', () => setTimeout(() => { if (!/INPUT|SELECT/.test(document.activeElement?.tagName)) scrollTo(0, 0); }, 50));
-document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'g') A.save(); else if (e.target.id === 'q') e.target.blur(); });
+document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'g') A.save(); else if (e.target.id === 'kc') A.savekcal(); else if (e.target.id === 'q') e.target.blur(); });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'q') { route.q = t.value; history.replaceState(route, ''); results(); }
   else if (t.id === 'g') { keepG(); preview(); }
+  else if (t.id === 'kc' || t.dataset.kc) kcalInfo();
   else if (t.dataset.val) checkVals();
   else if (t.dataset.rec) { draft()[t.dataset.rec] = t.value; save(); recSum(); }
   else if (t.dataset.goal) { const [d, k] = t.dataset.goal.split('.'), v = num(t.value); if (Number.isFinite(v)) { db.goals[d][k] = v; db.goalsSet = true; save(); $('#c-' + d).textContent = n0(carbs(db.goals[d])); } }
