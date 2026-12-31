@@ -119,3 +119,12 @@ label.f u{width:34px;text-decoration:none;color:var(--mut);font-size:15px}
 .stop #torch[aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .sbot{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:100%;max-width:480px;padding:0 24px calc(var(--bot) + 32px);text-align:center;font-size:17px}
 .sbot .cta+.cta{background:var(--raise);color:var(--ink);margin-top:10px}
+.per{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.per .vals{color:var(--ink)}
+.per button{flex:none;min-height:44px;padding:0 14px;border-radius:14px;background:var(--card);font-size:14px;font-weight:600}
+.tall .frame{width:min(90vw,460px);height:min(56dvh,120vw,620px);top:41%;overflow:hidden}
+.still{width:100%;height:100%;object-fit:cover;display:block}
+.shut{display:block;width:72px;height:72px;border-radius:50%;margin:16px auto 6px;background:var(--ink);border:5px solid #0f0e0c;box-shadow:0 0 0 3px var(--ink)}
+.shut[disabled]{opacity:.3}
+.shot{display:block;width:100%;max-height:38dvh;object-fit:contain;border-radius:16px;background:var(--card)}
+.old{display:block}.neu{color:var(--c)}

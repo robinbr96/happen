@@ -4,7 +4,7 @@
 const KEY = 'happen.v1';
 const MEALS = { f: 'Frühstück', m: 'Mittagessen', a: 'Abendessen', s: 'Snacks' };
 const DEFAULTS = {
-  v: 1, days: {}, custom: [], favs: {}, used: {},
+  v: 1, days: {}, custom: [], favs: {}, used: {}, fix: {},
   goals: { train: { kcal: 2900, p: 160, f: 85 }, rest: { kcal: 2600, p: 160, f: 85 } },
   goalsSet: false, week: [1, 3, 5],
   body: { kg: '', cm: '', age: '', sex: 'm', act: '1.55' },
@@ -60,7 +60,7 @@ const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '
 function localSearch(q) {
   const words = norm(q).split(/\s+/).filter(Boolean);
   const pool = new Map();
-  for (const x of db.custom) pool.set(x.id, x);
+  for (const x of [...db.custom, ...Object.values(db.fix)]) pool.set(x.id, x);
   for (const u of Object.values(db.used)) if (!pool.has(u.food.id)) pool.set(u.food.id, u.food);
   for (const x of BASE_FOODS) if (!pool.has(x.id)) pool.set(x.id, x);
   const score = x => (db.used[x.id]?.n || 0) * 2 + (db.favs[x.id] ? 5 : 0) + (norm(x.name).startsWith(words[0]) ? 4 : 0);
@@ -99,7 +99,7 @@ async function onlineSearch(q, signal) {
 const bare = c => String(c || '').replace(/^0+/, '');
 const codeOf = x => x.code || (x.id.startsWith('o:') ? x.id.slice(2) : '');
 function knownCode(c) {
-  const all = [...db.custom, ...Object.values(db.used).map(u => u.food), ...Object.values(db.favs)];
+  const all = [...Object.values(db.fix), ...db.custom, ...Object.values(db.used).map(u => u.food), ...Object.values(db.favs)];
   return all.find(x => codeOf(x) && bare(codeOf(x)) === bare(c));
 }
 async function lookup(code, signal) {
@@ -141,6 +141,56 @@ async function found(code) {
   } finally { clearTimeout(to); }
 }
 
+/* ---------- Nährwerttabelle fotografieren ---------- */
+let shot = '';
+const setShot = u => { if (shot) URL.revokeObjectURL(shot); shot = u; };
+async function startTable() {
+  const my = route;
+  Ocr.load().catch(() => {}); // schon mal vorbereiten, während du zielst
+  try {
+    const cam = await Scanner.open($('#cam'), { width: 3840, height: 2160, zoom: 1.5 });
+    if (cam && route === my) { torch = cam.torch; $('#torch').hidden = !torch; $('#shut').disabled = false; }
+  } catch (e) {
+    if (route !== my) return;
+    $('.scan').classList.add('off');
+    smsg(e.name === 'NotAllowedError' ? 'Die App darf die Kamera nicht benutzen. Erlaube den Zugriff oder gib die Werte von Hand ein.' : 'Die Kamera ist gerade nicht verfügbar. Du kannst die Werte von Hand eingeben.', [['byhand', 'Von Hand eingeben'], ['reshoot', 'Nochmal versuchen']]);
+  }
+}
+async function shoot() {
+  const my = route, cv = Scanner.grab($('#cam'), $('#frame'), 6, 2400); if (!cv) return;
+  my.busy = true; Scanner.stop(); torch = null; $('#torch').hidden = true;
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9)); if (route !== my) return;
+  setShot(URL.createObjectURL(blob));
+  const im = document.createElement('img'); im.src = shot; im.alt = ''; im.className = 'still'; $('#frame').append(im);
+  $('.scan').classList.add('hit');
+  smsg('Lese die Tabelle …');
+  try {
+    const v = await Ocr.read(cv, n => { if (n && route === my) smsg('Schaue noch genauer hin …'); }); if (route !== my) return;
+    // Passt das Ergebnis nicht zusammen, stark abweichende Zahlen lieber leer lassen als Unsinn eintragen
+    if (!v.ok) for (const k of ['kcal', 'p', 'c', 'f']) if (v[k] !== null && Math.abs(v[k] - my.food[k]) > Math.max(k === 'kcal' ? 30 : 4, my.food[k] * 0.35)) v[k] = null;
+    if (['kcal', 'p', 'c', 'f'].filter(k => v[k] !== null).length < 1) return smsg('Auf dem Foto konnte ich die Nährwerte nicht sicher lesen. Mit mehr Licht und ohne Spiegelung klappt es oft besser.', [['reshoot', 'Neues Foto machen'], ['byhand', 'Von Hand eingeben']]);
+    swap({ ...my, v: 'check', busy: undefined, vals: { kcal: v.kcal, p: v.p, c: v.c, f: v.f } });
+  } catch (e) {
+    if (route === my) smsg(e.message === 'load' || e instanceof TypeError ? 'Die Texterkennung muss einmal mit Internet geladen werden.' : 'Das Auslesen hat nicht geklappt.', [['reshoot', 'Nochmal versuchen'], ['byhand', 'Von Hand eingeben']]);
+  }
+}
+const readVals = () => Object.fromEntries(['kcal', 'p', 'c', 'f'].map(k => [k, num($('#v-' + k).value)]));
+function checkVals() {
+  const v = readVals(), old = route.food, miss = Object.values(v).some(x => !Number.isFinite(x));
+  for (const k in v) { const el = $('#o-' + k), same = Number.isFinite(v[k]) && Math.abs(v[k] - old[k]) < 0.05; el.textContent = !Number.isFinite(v[k]) ? `${route.hand ? 'fehlt' : 'nicht sicher erkannt'}, bisher ${n1(old[k])}` : same ? 'unverändert' : `bisher ${n1(old[k])}`; el.classList.toggle('neu', !same); }
+  const bad = miss ? 'Ergänze bitte die fehlenden Werte.' : v.p + v.c + v.f > 101 ? 'Protein, Kohlenhydrate und Fett ergeben zusammen mehr als 100 g.' : v.kcal > 950 ? 'Mehr als 950 kcal pro 100 g ist nicht möglich.' : '';
+  const el = $('#fit'); el.className = bad || !Ocr.fits(v) ? 'warn' : 'mut';
+  el.textContent = bad || (Ocr.fits(v) ? 'Kalorien und Makros passen zusammen. Vergleich trotzdem kurz mit deinem Foto.' : 'Kalorien und Makros passen nicht ganz zusammen. Schau nochmal genau hin. Bei vielen Ballaststoffen, Süßstoffen oder Alkohol kann das aber stimmen.');
+  $('#take').disabled = !!bad;
+  return bad ? null : v;
+}
+function setFood(food) { // überall ersetzen, frühere Tage bleiben unverändert
+  if (db.custom.some(x => x.id === food.id)) db.custom = db.custom.map(x => x.id === food.id ? food : x); else db.fix[food.id] = food;
+  if (db.used[food.id]) db.used[food.id].food = food;
+  if (db.favs[food.id]) db.favs[food.id] = food;
+}
+let nextFood = null;
+
 /* ---------- Navigation: history, damit die Zurück-Geste funktioniert ---------- */
 let route = history.state?.v ? history.state : { v: 'day', day: today() };
 history.replaceState(route, '');
@@ -158,6 +208,10 @@ const nav = on => `<nav><div>
   <button data-a="tab" data-v="goals" ${on === 'goals' ? 'aria-current="page"' : ''}>Ziele</button></div></nav>`;
 const head = (title, right = '') => `<div class="head"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><div><h1>${title}</h1></div>${right}</div>`;
 const macs = x => `<span class="pr">${n0(x.p)} g P</span> · ${n0(x.c)} g K · ${n0(x.f)} g F`;
+
+const camView = (title, msg, cls = '') => `<div class="scan ${cls}"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
+      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${title}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
+      <div class="sbot" id="smsg" role="status">${msg}</div></div>`;
 
 const V = {
   day() {
@@ -193,16 +247,31 @@ const V = {
   },
 
   scan() {
-    return `<div class="scan"><video id="cam" playsinline muted autoplay></video><div class="frame" id="frame"></div>
-      <div class="stop"><button class="ic" data-a="back" aria-label="Zurück">${icon(I.l)}</button><h1>${MEALS[route.meal]}</h1><button id="torch" data-a="torch" aria-pressed="false" hidden>Licht</button></div>
-      <div class="sbot" id="smsg" role="status"><p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p></div></div>`;
+    return camView(MEALS[route.meal], '<p>Halte den Barcode in den Rahmen, etwa eine Handlänge entfernt.</p>');
+  },
+
+  table() {
+    return camView('Nährwerttabelle', '<p>Halte die ganze Tabelle gerade und gut lesbar in den Rahmen.</p><button class="shut" id="shut" data-a="shoot" aria-label="Foto machen" disabled></button><button class="link" data-a="byhand">Von Hand eingeben</button>', 'tall');
+  },
+
+  check() {
+    const { food, vals: v, hand } = route, now = { kcal: food.kcal, p: food.p, c: food.c, f: food.f };
+    const row = (k, l, c, un) => `<label class="f ${c}"><span><span ${c ? 'class="lab" style="font-size:16px"' : ''}>${l}</span><span class="mut sm old" id="o-${k}"></span></span><input data-val="${k}" id="v-${k}" inputmode="decimal" autocomplete="off" value="${esc(inp(hand ? now[k] : v[k] ?? NaN))}"><u>${un}</u></label>`;
+    return `<div class="view" style="padding-bottom:40px">${head('Nährwerte prüfen')}
+      ${shot ? `<img class="shot" src="${shot}" alt="Dein Foto der Nährwerttabelle">` : ''}
+      <p class="mut" style="margin:14px 0 10px">${esc(food.name)}, pro 100 ${esc(food.unit)}</p>
+      <div class="box fs">${row('kcal', 'Kalorien', '', 'kcal')}${row('p', 'Protein', 'P', 'g')}${row('c', 'Kohlenhydrate', 'C', 'g')}${row('f', 'Fett', 'F', 'g')}</div>
+      <p id="fit" role="status" style="margin-top:14px"></p>
+      <button class="cta" id="take" data-a="take">Werte übernehmen</button>
+      <button class="ghost" data-a="reshoot">${hand ? 'Tabelle fotografieren' : 'Neues Foto machen'}</button></div>`;
   },
 
   amount() {
     const { food, g, entry } = route, own = db.custom.some(x => x.id === food.id);
     const chips = Object.entries({ [`100 ${food.unit}`]: 100, ...food.portions });
     return `<div class="view">${head(esc(food.name), `<button class="ic" data-a="fav" aria-label="Favorit" aria-pressed="${!!db.favs[food.id]}"><span ${db.favs[food.id] ? 'class="fav"' : 'class="mut"'}>${icon(I.star)}</span></button>`)}
-      <p class="mut">${food.brand ? esc(food.brand) + ' · ' : ''}pro 100 ${esc(food.unit)}: ${n0(food.kcal)} kcal, ${n1(food.p)} g Protein</p>
+      <div class="per"><p class="mut sm">${food.brand ? esc(food.brand) + ', ' : ''}pro 100 ${esc(food.unit)}${food.fixed ? ', von dir geprüft' : ''}<br><span class="vals">${n0(food.kcal)} kcal · ${n1(food.p)} g P · ${n1(food.c)} g K · ${n1(food.f)} g F</span></p>
+      <button data-a="adjust">Nährwerte anpassen</button></div>
       ${food.odd ? '<p class="warn sm" style="margin-top:8px">Kalorien und Makros passen hier nicht zusammen. Vergleich sie kurz mit der Packung.</p>' : ''}
       <div class="amt"><input id="g" inputmode="decimal" autocomplete="off" maxlength="6" value="${esc(inp(g))}" aria-label="Menge in ${esc(food.unit)}"><span>${esc(food.unit)}</span></div>
       <div class="chips">${chips.map(([l, v]) => `<button data-a="chip" data-g="${Number(v)}" aria-pressed="false">${esc(l)}${l.startsWith('100 ') ? '' : ` <span class="sm">(${n0(v)} ${esc(food.unit)})</span>`}</button>`).join('')}</div>
@@ -239,7 +308,7 @@ const V = {
       <p class="mut sm" style="margin-bottom:10px">Deine Daten liegen nur auf diesem Gerät. Sichere sie ab und zu als Datei.</p>
       <div class="two"><button data-a="export">Daten sichern</button><button data-a="import">Wiederherstellen</button></div>
       <input type="file" id="file" accept=".json,application/json" hidden>
-      <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte.</p></div>${nav('goals')}`;
+      <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte. Texterkennung: Tesseract (Apache 2.0).</p></div>${nav('goals')}`;
   },
 
   calc() {
@@ -254,7 +323,7 @@ const V = {
 };
 
 /* ---------- Teil-Aktualisierungen ---------- */
-const foodRow = x => { shown[x.id] = x; const g = firstAmount(x), y = calc(x, g);
+const foodRow = y0 => { const x = db.fix[y0.id] || y0; shown[x.id] = x; const g = firstAmount(x), y = calc(x, g);
   return `<div class="line"><button class="row" data-a="pick" data-id="${esc(x.id)}"><span class="t"><span>${esc(x.name)}</span><span class="mut sm">${x.brand ? esc(x.brand) + ' · ' : ''}${n1(g)} ${esc(x.unit)}${x.odd ? ' · <span class="warn">Werte prüfen</span>' : ''}</span></span>
     <span class="r"><span>${n0(y.kcal)}</span><span class="sm pr">${n0(y.p)} g P</span></span></button>
     <button class="ic" data-a="quick" data-id="${esc(x.id)}" aria-label="${esc(x.name)} direkt hinzufügen" style="margin-right:-8px"><span class="plus">${icon(I.plus, 18)}</span></button></div>`; };
@@ -333,6 +402,9 @@ function render(keep) {
   if (route.v === 'amount') preview();
   if (route.v === 'calc') calcResult();
   if (route.v === 'scan') startScan();
+  if (route.v === 'table') startTable();
+  if (route.v === 'check') checkVals();
+  if (route.v !== 'check' && route.v !== 'table') setShot('');
   scrollTo(0, keep === true ? y : 0);
 }
 
@@ -346,6 +418,17 @@ const A = {
   open(d) { go({ v: 'add', day: route.day || today(), meal: d.m, q: '' }); },
   meal(d) { if (d.m !== route.meal) swap({ ...route, meal: d.m }); }, // Suchtext bleibt stehen
   scan() { go({ v: 'scan', day: route.day, meal: route.meal }); },
+  adjust() { go({ v: 'table', day: route.day, meal: route.meal, entry: route.entry, food: route.food }); },
+  shoot() { if (!route.busy) shoot(); },
+  reshoot() { setShot(''); swap({ v: 'table', day: route.day, meal: route.meal, entry: route.entry, food: route.food }); },
+  byhand() { swap({ v: 'check', day: route.day, meal: route.meal, entry: route.entry, food: route.food, vals: {}, hand: true }); },
+  take() {
+    const v = checkVals(); if (!v) return;
+    const food = { ...route.food, ...v, odd: false, fixed: today() }, { day, entry } = route;
+    setFood(food);
+    const e = entry && getDay(day).items.find(x => x.id === entry); if (e) e.food = food;
+    save(); nextFood = food; back(); toast('Nährwerte angepasst');
+  },
   rescan: () => swap({ v: 'scan', day: route.day, meal: route.meal }),
   refind: () => found(route.code),
   scannew: () => swap({ v: 'food', day: route.day, meal: route.meal, name: route.name, code: route.code }),
@@ -378,7 +461,7 @@ const A = {
     const e = route.entry && getDay(route.day).items.find(x => x.id === route.entry); if (e) e.food = food;
     save(); swap({ v: 'amount', day: route.day, meal: route.meal, entry: route.entry, food, g: route.g || firstAmount(food) });
   },
-  delfood() { const id = route.food.id, o = db.custom.find(x => x.id === id), u = db.used[id], v = db.favs[id]; db.custom = db.custom.filter(x => x.id !== id); delete db.used[id]; delete db.favs[id]; save(); back(); toast('Lebensmittel gelöscht', () => { db.custom.push(o); if (u) db.used[id] = u; if (v) db.favs[id] = v; }); },
+  delfood() { const id = route.food.id, o = db.custom.find(x => x.id === id), u = db.used[id], v = db.favs[id]; db.custom = db.custom.filter(x => x.id !== id); delete db.used[id]; delete db.favs[id]; delete db.fix[id]; save(); back(); toast('Lebensmittel gelöscht', () => { db.custom.push(o); if (u) db.used[id] = u; if (v) db.favs[id] = v; }); },
   week(d) { const n = Number(d.d); db.week = db.week.includes(n) ? db.week.filter(x => x !== n) : [...db.week, n]; save(); render(true); },
   calc: () => go({ v: 'calc' }),
   usecalc() { const s = suggest(); if (!s) return; db.goals = { train: s.train, rest: s.rest }; db.goalsSet = true; save(); back(); toast('Ziele übernommen'); },
@@ -391,15 +474,17 @@ const A = {
 let clearQ = false;
 const keepG = () => { route.g = num($('#g').value) || 0; history.replaceState(route, ''); };
 const added = (day, es, msg) => toast(msg, () => { const ids = new Set(es.map(e => e.id)); db.days[day].items = db.days[day].items.filter(e => !ids.has(e.id)); });
+addEventListener('popstate', () => { if (nextFood && route.v === 'amount' && route.food.id === nextFood.id) { route.food = nextFood; history.replaceState(route, ''); render(); } nextFood = null; });
 addEventListener('popstate', () => { if (clearQ && route.v === 'add') { route.q = ''; history.replaceState(route, ''); render(); } clearQ = false; });
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b) A[b.dataset.a]?.(b.dataset); });
-document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal) e.target.select(); });
+document.addEventListener('focusin', e => { if (e.target.id === 'g' || e.target.dataset.goal || e.target.dataset.val) e.target.select(); });
 document.addEventListener('keydown', e => { if (e.key !== 'Enter') return; if (e.target.id === 'g') A.save(); else if (e.target.id === 'q') e.target.blur(); });
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'q') { route.q = t.value; history.replaceState(route, ''); results(); }
   else if (t.id === 'g') { keepG(); preview(); }
+  else if (t.dataset.val) checkVals();
   else if (t.dataset.goal) { const [d, k] = t.dataset.goal.split('.'), v = num(t.value); if (Number.isFinite(v)) { db.goals[d][k] = v; db.goalsSet = true; save(); $('#c-' + d).textContent = n0(carbs(db.goals[d])); } }
   else if (t.dataset.body) { db.body[t.dataset.body] = t.value; save(); calcResult(); }
 });
@@ -415,7 +500,7 @@ document.addEventListener('change', async e => {
 let seen = today();
 document.addEventListener('visibilitychange', () => {
   // Kamera im Hintergrund aus, beim Zurückkehren wieder an
-  if (route.v === 'scan' && !route.code) { if (document.hidden) Scanner.stop(); else render(); }
+  if ((route.v === 'scan' && !route.code) || (route.v === 'table' && !route.busy)) { if (document.hidden) Scanner.stop(); else render(); }
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== seen) { if (route.v === 'day' && route.day === seen) swap({ v: 'day', day: today() }); seen = today(); } });
 

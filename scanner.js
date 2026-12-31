@@ -102,31 +102,38 @@ const Scanner = (() => {
     session++; clearTimeout(timer);
     stream?.getTracks().forEach(t => t.stop()); stream = null;
   }
-  async function start(video, frame, onCode) {
+  async function open(video, { width = 1920, height = 1080, zoom = 2 } = {}) {
     stop();
     const me = session;
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('nocam');
-    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } });
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: width }, height: { ideal: height } } });
     if (me !== session) { s.getTracks().forEach(t => t.stop()); return null; }
     stream = s; video.srcObject = s;
     const track = s.getVideoTracks()[0], cap = track.getCapabilities?.() || {};
     // Leichter Zoom: So bleibt genug Abstand, damit die Kamera scharf stellen kann
-    if (cap.zoom?.max >= 2) track.applyConstraints({ advanced: [{ zoom: 2 }] }).catch(() => {});
+    if (cap.zoom?.max >= zoom) track.applyConstraints({ advanced: [{ zoom }] }).catch(() => {});
     await video.play().catch(() => {});
     if (me !== session) return null;
-    const cv = document.createElement('canvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+    return { torch: cap.torch ? on => track.applyConstraints({ advanced: [{ torch: on }] }) : null };
+  }
+  // Rahmen auf dem Bildschirm -> Ausschnitt im Kamerabild (object-fit: cover)
+  function grab(video, frame, pad, maxW, cv = document.createElement('canvas')) {
+    const vw = video.videoWidth, vh = video.videoHeight; if (!vw || video.readyState < 2) return null;
+    const v = video.getBoundingClientRect(), f = frame.getBoundingClientRect(), k = Math.max(v.width / vw, v.height / vh);
+    const sx = Math.max(0, (f.left - pad - v.left - (v.width - vw * k) / 2) / k), sy = Math.max(0, (f.top - pad - v.top - (v.height - vh * k) / 2) / k);
+    const sw = Math.min(vw - sx, (f.width + pad * 2) / k), sh = Math.min(vh - sy, (f.height + pad * 2) / k), q = Math.min(1, maxW / sw);
+    cv.width = Math.round(sw * q); cv.height = Math.round(sh * q);
+    cv.getContext('2d', { willReadFrequently: true }).drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+    return cv;
+  }
+  async function start(video, frame, onCode) {
+    const cam = await open(video), me = session; if (!cam) return null;
+    const cv = document.createElement('canvas');
     const votes = {};
     const tick = () => {
       if (me !== session) return;
-      const vw = video.videoWidth, vh = video.videoHeight;
-      if (vw && video.readyState >= 2) {
-        // Rahmen auf dem Bildschirm -> Ausschnitt im Kamerabild (object-fit: cover)
-        const v = video.getBoundingClientRect(), f = frame.getBoundingClientRect(), k = Math.max(v.width / vw, v.height / vh), pad = 24;
-        const sx = Math.max(0, (f.left - pad - v.left - (v.width - vw * k) / 2) / k), sy = Math.max(0, (f.top - pad - v.top - (v.height - vh * k) / 2) / k);
-        const sw = Math.min(vw - sx, (f.width + pad * 2) / k), sh = Math.min(vh - sy, (f.height + pad * 2) / k), q = Math.min(1, 1280 / sw);
-        cv.width = Math.round(sw * q); cv.height = Math.round(sh * q);
-        cx.drawImage(video, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
-        for (const [c, n] of Object.entries(read(cx.getImageData(0, 0, cv.width, cv.height)))) {
+      if (grab(video, frame, 24, 1280, cv)) {
+        for (const [c, n] of Object.entries(read(cv.getContext('2d').getImageData(0, 0, cv.width, cv.height)))) {
           votes[c] = (votes[c] || 0) + n;
           const rival = Math.max(0, ...Object.entries(votes).filter(([x]) => x !== c).map(([, x]) => x));
           if (votes[c] >= 4 && votes[c] >= rival * 3) { stop(); onCode(c); return; }
@@ -135,7 +142,7 @@ const Scanner = (() => {
       timer = setTimeout(tick, 70);
     };
     tick();
-    return { torch: cap.torch ? on => track.applyConstraints({ advanced: [{ torch: on }] }) : null };
+    return cam;
   }
-  return { read, start, stop, active: () => !!stream };
+  return { read, start, open, grab, stop, active: () => !!stream };
 })();
