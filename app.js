@@ -15,6 +15,7 @@ try { db = { ...db, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch 
 const save = () => {
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
   catch { toast('Speichern fehlgeschlagen. Ist der Speicher voll?'); }
+  Cloud.touch();
 };
 
 /* ---------- Helfer ---------- */
@@ -238,6 +239,7 @@ const V = {
         <div class="mac">${mac('P', 'Protein', t.p, g.p)}${mac('C', 'Kohlenh.', t.c, g.c)}${mac('F', 'Fett', t.f, g.f)}</div>
         ${kc.U >= 1 ? `<p class="lab U mut" style="margin-top:14px">${n0(kc.U)} kcal ohne Angabe der Makros</p>` : ''}
         ${db.goalsSet ? '' : `<button class="link" data-a="tab" data-v="goals" style="margin-top:14px">Das sind Beispielziele. Eigene festlegen</button>`}
+        ${Cloud.alert ? '<button class="link warn" data-a="backup">Die automatische Sicherung braucht dich kurz</button>' : ''}
       </section>
       ${Object.entries(MEALS).map(([m, name]) => { const es = mealItems(k, m); return `<section class="meal">
         <div class="mh"><h2>${name}</h2>${es.length ? `<span class="mut">${n0(sum(es).kcal)} kcal</span>` : ''}
@@ -337,6 +339,38 @@ const V = {
       ${route.food ? '<button class="ghost" data-a="delfood">Lebensmittel löschen</button>' : ''}</div>`];
   },
 
+  backup() {
+    const two = (a, b) => `<div class="two" style="margin-top:12px">${a}${b}</div>`, b = (a, l) => `<button class="on" data-a="${a}">${l}</button>`;
+    const auto = !Cloud.on ? `<p class="mut sm">Sichert von selbst in dein eigenes privates GitHub-Repo. Einmal einrichten, danach musst du an nichts mehr denken.</p><button class="cta" data-a="setup" style="margin-top:12px">Einrichten</button>`
+      : Cloud.hold ? `<p>${blankDb() ? 'Auf diesem Gerät ist noch nichts eingetragen, in deinem Repo liegt aber eine Sicherung.' : 'In deinem Repo liegt eine Sicherung, die nicht zum Stand auf diesem Gerät passt. Welche Daten möchtest du behalten?'}</p>
+        <button class="cta" data-a="cloudget">${blankDb() ? 'Sicherung holen' : 'Die aus der Sicherung'}</button>${blankDb() ? '' : '<button class="ghost" data-a="cloudput">Die auf diesem Gerät</button>'}`
+      : `<p><b class="${Cloud.alert ? 'warn' : ''}">${cloudState()}</b><br><span class="mut sm">${esc(Cloud.repo)}</span></p>
+        ${['key', 'access', 'missing', 'public'].includes(Cloud.err) ? `<p class="warn sm" style="margin-top:8px">${CLOUD_ERR[Cloud.err]}</p><button class="cta" data-a="setup" style="margin-top:12px">Neu verbinden</button>` : ''}
+        ${two(b('cloudnow', 'Jetzt sichern'), b('cloudget', 'Wiederherstellen'))}`;
+    return [head('Daten sichern'), `<div class="view">
+      <p class="sec" style="margin-top:8px">Automatisch</p><div class="box">${auto}</div>
+      ${Cloud.on ? '<button class="ghost mut" data-a="clouddrop">Verbindung trennen</button>' : ''}
+      <p class="sec" style="margin-top:26px">Als Datei</p><div class="box"><p class="mut sm">Ohne Konto. Du legst die Datei selbst ab, zum Beispiel in iCloud Drive.</p>
+      ${two(b('export', 'Datei sichern'), b('import', 'Wiederherstellen'))}</div>
+      <input type="file" id="file" accept=".json,application/json" hidden></div>`];
+  },
+
+  setup() {
+    const link = (u, l) => `<a class="cta" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${l}</a>`;
+    return [head('Automatisch sichern'), `<div class="view">
+      <p class="mut" style="margin-top:6px">Du brauchst ein kostenloses GitHub-Konto. Das Repo gehört dir und nur du kannst es sehen.</p>
+      <p class="sec">1. Privates Repo anlegen</p><div class="box"><p class="sm">Name und „Private“ sind schon ausgefüllt. Tippe unten auf „Create repository“.</p>
+      ${link('https://github.com/new?name=happen-daten&description=Sicherung+meiner+Happen-Daten&visibility=private', 'Repo anlegen')}</div>
+      <p class="sec">2. Schlüssel erstellen</p><div class="box"><p class="sm">Wähle bei „Repository access“ den Punkt <b>„Only select repositories“</b> und dort nur <b>happen-daten</b>. Tippe unten auf „Generate token“ und kopiere den Schlüssel.</p>
+      ${link('https://github.com/settings/personal-access-tokens/new?name=Happen-Sicherung&description=Sichert+die+Happen-Daten&expires_in=366&contents=write', 'Schlüssel erstellen')}</div>
+      <p class="sec">3. Schlüssel hier einfügen</p>
+      <div class="box fs"><label class="f"><span>Schlüssel</span><input id="ct" class="w" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="github_pat_…"></label>
+      <label class="f"><span>Repo</span><input id="cr" class="w" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(Cloud.repo || 'happen-daten')}"></label></div>
+      <p class="warn" id="err" role="alert" style="margin-top:12px"></p>
+      <button class="cta" id="ok" data-a="cloudon">Verbinden</button>
+      <p class="mut sm" style="margin-top:12px">Der Schlüssel bleibt auf diesem Gerät und geht nur an GitHub. Gib ihn niemandem. Er gilt ein Jahr, danach sagt dir die App Bescheid.</p></div>`];
+  },
+
   goals() {
     const f = (t, id, l, v, un) => `<label class="f ${{ p: 'P', f: 'F' }[id] || ''}"><span ${id === 'kcal' ? '' : 'class="lab" style="font-size:16px"'}>${l}</span><input data-goal="${t}.${id}" inputmode="numeric" value="${esc(inp(v))}"><u>${un}</u></label>`;
     const block = (t, title) => { const g = db.goals[t]; return `<p class="sec">${title}</p><div class="box fs">${f(t, 'kcal', 'Kalorien', g.kcal, 'kcal')}${f(t, 'p', 'Protein', g.p, 'g')}${f(t, 'f', 'Fett', g.f, 'g')}
@@ -347,9 +381,7 @@ const V = {
       <p class="sec">Wann trainierst du?</p>
       <div class="wk">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button data-a="week" data-d="${d}" aria-pressed="${db.week.includes(d)}">${['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'][d]}</button>`).join('')}</div>
       <p class="sec">Sicherung</p>
-      <p class="mut sm" style="margin-bottom:10px">Deine Daten liegen nur auf diesem Gerät. Sichere sie ab und zu als Datei.</p>
-      <div class="two"><button data-a="export">Daten sichern</button><button data-a="import">Wiederherstellen</button></div>
-      <input type="file" id="file" accept=".json,application/json" hidden>
+      <button class="box copy" data-a="backup" style="margin-top:6px"><span class="t"><b>Daten sichern</b><span class="mut sm" id="bst">${cloudState()}</span></span>${icon(I.r)}</button>
       <p class="mut sm" style="margin-top:22px">Produktdaten: Open Food Facts (ODbL). Grundnahrungsmittel sind Durchschnittswerte.</p></div>`];
   },
 
@@ -370,6 +402,28 @@ const foodRow = y0 => { const x = db.fix[y0.id] || db.custom.find(c => c.id === 
     <span class="r"><span>${n0(y.kcal)}</span><span class="sm pr">${n0(y.p)} g P</span></span></button>
     <button class="ic" data-a="quick" data-id="${esc(x.id)}" aria-label="${esc(x.name)} direkt hinzufügen" style="margin-right:-8px"><span class="plus">${icon(I.plus, 18)}</span></button></div>`; };
 
+/* ---------- Sicherung ---------- */
+const CLOUD_ERR = {
+  key: 'GitHub nimmt den Schlüssel nicht an. Vielleicht ist er abgelaufen oder nicht vollständig kopiert.',
+  access: 'Der Schlüssel darf in diesem Repo nichts speichern. Er braucht bei „Contents“ das Recht „Read and write“.',
+  missing: 'Dieses Repo gibt es nicht, oder der Schlüssel hat keinen Zugriff darauf.',
+  public: 'Dieses Repo ist öffentlich, jeder könnte deine Daten lesen. Stell es auf privat oder nimm ein anderes.',
+  name: 'Der Name des Repos stimmt so nicht. Erwartet wird zum Beispiel happen-daten.',
+  offline: 'GitHub ist gerade nicht erreichbar. Prüf deine Internetverbindung.', later: 'GitHub hat gerade ein Problem. Versuch es später nochmal.',
+  none: 'In deinem Repo liegt noch keine Sicherung.', broken: 'Die Sicherung im Repo ist beschädigt. Deine Daten hier wurden nicht verändert.',
+};
+const cloudMsg = e => CLOUD_ERR[e.code] || CLOUD_ERR.later;
+const when = t => { const d = new Date(t); return `${dkey(d) === today() ? 'heute' : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'long' })}, ${d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`; };
+const cloudState = () => !Cloud.on ? 'Automatisch oder als Datei' : Cloud.hold ? 'Automatik pausiert, bitte prüfen' : Cloud.alert ? 'Automatik klappt gerade nicht'
+  : Cloud.last ? `Automatisch gesichert: ${when(Cloud.last)}` : 'Automatik ist an';
+const blankDb = () => !db.goalsSet && !db.custom.length && !Object.keys(db.used).length && !db.draft?.items.length && !Object.values(db.days).some(d => d.items.length);
+// Gültige Sicherung übernehmen, sonst nichts verändern
+function restore(text, undone) {
+  let x; try { x = JSON.parse(text); } catch { return false; }
+  if (x?.v !== 1 || !x.days || !x.goals?.train || !x.goals?.rest) return false;
+  const old = db; db = { ...fresh(), ...x }; save(); render(); toast('Daten wiederhergestellt', () => { db = old; undone?.(); });
+  return true;
+}
 const sofar = items => items.length ? `${items.length} ${items.length === 1 ? 'Zutat' : 'Zutaten'} · ${n0(sum(items).kcal)} kcal` : 'Noch keine Zutaten';
 const four = x => `<div><b>${n0(x.kcal)}</b><span class="mut sm">kcal</span></div>` + [['P', 'Protein', x.p], ['C', 'Kohlenh.', x.c], ['F', 'Fett', x.f]].map(([c, l, v]) => `<div class="${c}"><b>${n0(v)} g</b><span class="lab">${l}</span></div>`).join('');
 const readKcal = () => ({ kcal: Number($('#kc').value.replace(/\D/g, '')), ...Object.fromEntries(['p', 'c', 'f'].map(k => { const x = num($(`[data-kc=${k}]`).value); return [k, Number.isFinite(x) ? x : null]; })) });
@@ -448,7 +502,7 @@ let tt;
 function toast(msg, undo) {
   const el = $('#toast'); el.textContent = msg; clearTimeout(tt);
   if (undo) { const b = document.createElement('button'); b.textContent = 'Rückgängig'; b.onclick = () => { undo(); save(); el.classList.remove('on'); render(true); }; el.append(b); }
-  el.classList.add('on'); tt = setTimeout(() => el.classList.remove('on'), undo ? 5000 : 2200);
+  el.classList.add('on'); tt = setTimeout(() => el.classList.remove('on'), undo ? 5000 : Math.max(2200, msg.length * 65));
 }
 
 // feine Linie unter der Kopfzeile, sobald Inhalt darunter verschwindet
@@ -556,9 +610,28 @@ const A = {
   usecalc() { const s = suggest(); if (!s) return; db.goals = { train: s.train, rest: s.rest }; db.goalsSet = true; save(); back(); toast('Ziele übernommen'); },
   export() {
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(db)], { type: 'application/json' }));
-    a.download = `happen-sicherung-${today()}.json`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    a.download = 'happen-sicherung.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   },
-  import: () => $('#file').click(),
+  import: () => { $('#file').value = ''; $('#file').click(); },
+  backup: () => go({ v: 'backup' }),
+  setup: () => go({ v: 'setup' }),
+  async cloudon() {
+    const b = $('#ok'), my = route; b.disabled = true; b.textContent = 'Verbinde …'; $('#err').textContent = '';
+    try { await Cloud.connect($('#ct').value.trim(), $('#cr').value); if (route !== my) return; back(); toast(Cloud.hold ? 'Sicherung gefunden' : 'Automatische Sicherung ist an'); }
+    catch (e) { if (route === my) { $('#err').textContent = cloudMsg(e); b.disabled = false; b.textContent = 'Verbinden'; } }
+  },
+  async cloudnow() {
+    if (blankDb()) return toast('Es gibt noch nichts zu sichern');
+    toast('Sichere …'); await Cloud.push(); toast(Cloud.hold ? 'Bitte erst auswählen' : Cloud.err ? cloudMsg({ code: Cloud.err }) : 'Gesichert');
+  },
+  async cloudget() {
+    if (!blankDb() && !confirm('Die Daten auf diesem Gerät werden durch die Sicherung ersetzt. Fortfahren?')) return;
+    toast('Lade Sicherung …');
+    // Rückgängig: Automatik anhalten, damit der alte Stand die Sicherung nicht ungefragt überschreibt
+    try { await Cloud.restore(t => restore(t, Cloud.ask)); if (route.v === 'backup') render(true); } catch (e) { toast(cloudMsg(e)); }
+  },
+  async cloudput() { try { await Cloud.replace(); toast(Cloud.err ? cloudMsg({ code: Cloud.err }) : 'Gesichert'); } catch (e) { toast(cloudMsg(e)); } },
+  clouddrop() { Cloud.drop(); render(true); toast('Verbindung getrennt. Deine Sicherung bleibt im Repo.'); },
 };
 let clearQ = false;
 const amtG = () => num($('#g').value) * (route.by ? per(route.food) : 1);
@@ -589,9 +662,7 @@ document.addEventListener('input', e => {
 document.addEventListener('change', async e => {
   if (e.target.id !== 'file' || !e.target.files[0]) return;
   try {
-    const x = JSON.parse(await e.target.files[0].text());
-    if (x.v !== 1 || !x.days || !x.goals?.train || !x.goals?.rest) throw 0;
-    const old = db; db = { ...fresh(), ...x }; save(); render(); toast('Daten wiederhergestellt', () => { db = old; });
+    if (!restore(await e.target.files[0].text())) throw 0;
   } catch { toast('Diese Datei ist keine Happen-Sicherung.'); }
 });
 // App lag über Nacht offen: beim Zurückkehren auf den neuen Tag springen
@@ -602,6 +673,7 @@ document.addEventListener('visibilitychange', () => {
 });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && today() !== seen) { if (route.v === 'day' && route.day === seen) swap({ v: 'day', day: today() }); seen = today(); } });
 
+Cloud.init({ text: () => JSON.stringify(db), empty: blankDb, changed() { if (route.v === 'backup' || (route.v === 'day' && Cloud.alert !== !!$('.link.warn'))) render(true); else if ($('#bst')) $('#bst').textContent = cloudState(); } });
 render();
 navigator.storage?.persist?.();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

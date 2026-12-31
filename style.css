@@ -137,3 +137,5 @@ label.f u{width:34px;text-decoration:none;color:var(--mut);font-size:15px}
 .tiles .box{display:flex;align-items:center;justify-content:center;gap:10px;min-height:54px;padding:0 10px;font-weight:600}
 .amt.kc{margin-bottom:10px}
 .amt.kc input{width:4.3ch}
+a.cta{display:grid;place-items:center;text-decoration:none;margin-top:12px}
+.two .on{background:var(--raise)}
