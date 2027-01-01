@@ -120,6 +120,8 @@ label.f u{width:34px;text-decoration:none;color:var(--mut);font-size:15px}
 .amt input:focus{border-color:var(--ink)}
 .amt span{font-size:26px;color:var(--mut)}
 .amt.kc{margin-bottom:0}
+/* Platz bleibt auch leer frei, damit der Knopf beim Tippen nicht springt */
+.amt.kc+p,.amt.kc+p:empty{min-height:23px;margin-top:0}
 .amt.kc input{width:4.3ch}
 
 /* ---------- Auswahl: gewählt heißt immer heller Rand ---------- */
