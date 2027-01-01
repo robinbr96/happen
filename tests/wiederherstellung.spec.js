@@ -111,6 +111,7 @@ test.describe('aus dem Repo', () => {
     await app.oeffnen(einTag());
     await app.verbinden();
     await app.meldung('Automatische Sicherung ist an');
+    await expect(app.knopf('Jetzt sichern')).toBeVisible(); // erst wenn die App zurückgesprungen ist, neu laden
     const vorher = repo.datei;
     github.anfragen = [];
     await app.neuStarten(leer());
