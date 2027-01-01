@@ -3,6 +3,7 @@ happen-sicherung*.json
 
 # Lokale Einstellungen von Claude
 .claude/settings.local.json
+CLAUDE.local.md
 
 # Werkzeuge und Testberichte
 node_modules/
