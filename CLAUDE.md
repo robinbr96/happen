@@ -8,6 +8,8 @@ Food-Tracking als Web-App (PWA) in reinem HTML, CSS und JavaScript. Kein Build-S
 
 | Datei | Inhalt |
 |---|---|
+| `index.html` | Grundgerüst und CSP (erlaubte fremde Adressen) |
+| `style.css` | Aussehen, Werte und Bausteine nach `DESIGN.md` |
 | `app.js` | Daten, Berechnungen, Ansichten (`V`) und Aktionen (`A`) |
 | `sync.js` | automatische Sicherung in ein privates GitHub-Repo (`Cloud`) |
 | `scanner.js` | Barcode-Erkennung auf dem Gerät |
