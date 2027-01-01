@@ -1,3 +1,13 @@
-.claude/
+# Persönliche Sicherungen der App: dürfen nie ins öffentliche Repo
+happen-sicherung*.json
+
+# Lokale Einstellungen von Claude
+.claude/settings.local.json
+
+# Werkzeuge und Testberichte
+node_modules/
+test-results/
+playwright-report/
+.playwright-cli/
+.impeccable/
 *.log
-happen-sicherung-*.json
