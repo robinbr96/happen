@@ -123,6 +123,110 @@ test('Antwort geht verloren: der nächste Versuch erkennt die eigene Sicherung',
   expect((await app.verbindung()).hold).toBeFalsy();
 });
 
+test('Nach zwei Ausfällen hintereinander gilt die eigene Sicherung nicht als fremd', async ({ app, github }) => {
+  const repo = await verbunden(app, github);
+  await zumTagebuch(app);
+  for (const stoerung of ['antwort-weg', 'weg']) { // der erste Upload kommt an, der zweite nicht
+    await app.kcalEintragen(100);
+    github.stoerung = a => a.methode === 'PUT' && stoerung;
+    await app.automatikAbwarten();
+    await expect.poll(async () => (await app.verbindung()).err).toBe('offline');
+    github.stoerung = null;
+  }
+  await app.kcalEintragen(100);
+  await app.automatikAbwarten();
+  await expect.poll(() => JSON.parse(repo.datei).days[HEUTE].items.length).toBe(5);
+  expect(await app.verbindung()).toMatchObject({ err: '', dirty: 0, sha: blobSha(repo.datei) });
+  expect((await app.verbindung()).hold).toBeFalsy();
+});
+
+test('Neu verbinden nach verlorener Antwort fragt nicht unnötig nach', async ({ app, github }) => {
+  const repo = await verbunden(app, github);
+  await zumTagebuch(app);
+  await app.kcalEintragen(100);
+  github.stoerung = a => a.methode === 'PUT' && 'antwort-weg';
+  await app.automatikAbwarten();
+  await expect.poll(async () => (await app.verbindung()).err).toBe('offline');
+  await app.kcalEintragen(100);
+  github.stoerung = () => ({ status: 401 }); // Schlüssel läuft ab
+  await app.automatikAbwarten();
+  await expect.poll(async () => (await app.verbindung()).err).toBe('key');
+  github.stoerung = null;
+  await app.sicherungOeffnen();
+  await app.knopf('Neu verbinden').click();
+  await app.schluesselEingeben();
+  await app.meldung('Automatische Sicherung ist an');
+  expect(JSON.parse(repo.datei)).toEqual(await app.gespeichert());
+});
+
+test('Wird das Repo später öffentlich, lädt die App nichts mehr hoch', async ({ app, github, page }) => {
+  const repo = await verbunden(app, github), vorher = repo.datei;
+  repo.privat = false;
+  await zumTagebuch(app);
+  await app.kcalEintragen(450);
+  await app.automatikAbwarten();
+  await app.knopf('Die automatische Sicherung braucht dich kurz').click();
+  await expect(app.text('Dieses Repo ist öffentlich')).toBeVisible();
+  await app.knopf('Jetzt sichern').click();
+  await app.meldung('Dieses Repo ist öffentlich');
+  expect(github.schreibversuche).toEqual([]);
+  expect(repo.datei).toBe(vorher);
+  // wieder privat: geht ohne neues Einrichten weiter
+  repo.privat = true;
+  await app.knopf('Jetzt sichern').click();
+  await app.meldung('Gesichert');
+  expect(JSON.parse(repo.datei)).toEqual(await app.gespeichert());
+  await expect(page.getByRole('button', { name: 'Neu verbinden' })).toHaveCount(0);
+});
+
+test('Trennen kurz vor dem Upload verhindert ihn', async ({ app, github, page }) => {
+  const repo = await verbunden(app, github), vorher = repo.datei;
+  await zumTagebuch(app);
+  await app.kcalEintragen(100);
+  await app.sicherungOeffnen();
+  const weiter = github.anhalten(() => true); // die Prüfung, ob das Repo privat ist
+  await app.knopf('Jetzt sichern').click();
+  await expect.poll(() => github.anfragen.length).toBe(1);
+  await app.knopf('Verbindung trennen').click();
+  weiter();
+  await page.waitForFunction(() => !Cloud.busy);
+  expect(github.schreibversuche).toEqual([]);
+  expect(repo.datei).toBe(vorher);
+  expect(await app.verbindung()).toBeNull();
+});
+
+test.describe('„Jetzt sichern“ während schon ein Upload läuft', () => {
+  const mitten = async (app, github, page) => {
+    const repo = await verbunden(app, github);
+    await zumTagebuch(app);
+    await app.kcalEintragen(100);
+    const weiter = github.anhalten();
+    await page.clock.runFor(16000);
+    await expect.poll(() => github.schreibversuche.length).toBe(1);
+    return { repo, weiter };
+  };
+
+  test('meldet einen Fehlschlag statt „Gesichert“', async ({ app, github, page }) => {
+    const { weiter } = await mitten(app, github, page);
+    await app.sicherungOeffnen();
+    await app.knopf('Jetzt sichern').click();
+    await app.meldung('Sichere');
+    weiter('weg');
+    await app.meldung('GitHub ist gerade nicht erreichbar');
+  });
+
+  test('meldet „Gesichert“ erst, wenn auch der neueste Eintrag oben ist', async ({ app, github, page }) => {
+    const { repo, weiter } = await mitten(app, github, page);
+    await app.kcalEintragen(200);
+    await app.sicherungOeffnen();
+    await app.knopf('Jetzt sichern').click();
+    await app.meldung('Sichere');
+    weiter();
+    await app.meldung('Gesichert');
+    expect(JSON.parse(repo.datei)).toEqual(await app.gespeichert());
+  });
+});
+
 for (const [name, stoerung, meldung] of [
   ['Schlüssel abgelaufen', { status: 401 }, 'GitHub nimmt den Schlüssel nicht an'],
   ['keine Rechte', { status: 403 }, 'Der Schlüssel darf in diesem Repo nichts speichern'],

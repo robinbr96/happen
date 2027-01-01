@@ -39,6 +39,9 @@ class App {
   async verbinden({ schluessel = SCHLUESSEL, repo = 'happen-daten' } = {}) {
     await this.sicherungOeffnen();
     await this.knopf('Einrichten', true).click();
+    await this.schluesselEingeben({ schluessel, repo });
+  }
+  async schluesselEingeben({ schluessel = SCHLUESSEL, repo = 'happen-daten' } = {}) {
     await this.page.getByLabel('Schlüssel', { exact: true }).fill(schluessel);
     await this.page.getByLabel('Repo', { exact: true }).fill(repo);
     await this.knopf('Verbinden', true).click();

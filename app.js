@@ -622,7 +622,7 @@ const A = {
   },
   async cloudnow() {
     if (blankDb()) return toast('Es gibt noch nichts zu sichern');
-    toast('Sichere …'); await Cloud.push(); toast(Cloud.hold ? 'Bitte erst auswählen' : Cloud.err ? cloudMsg({ code: Cloud.err }) : 'Gesichert');
+    toast('Sichere …'); await Cloud.push(); if (Cloud.on) toast(Cloud.hold ? 'Bitte erst auswählen' : Cloud.err ? cloudMsg({ code: Cloud.err }) : 'Gesichert');
   },
   async cloudget() {
     if (!blankDb() && !confirm('Die Daten auf diesem Gerät werden durch die Sicherung ersetzt. Fortfahren?')) return;

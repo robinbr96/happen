@@ -12,10 +12,16 @@ class GitHub {
   konto = 'testkonto';
   repos = {};
   anfragen = [];
-  stoerung = null; // (anfrage) => { status, headers } | 'weg' | 'antwort-weg' | undefined
+  stoerung = null; // (anfrage) => { status, headers } | 'weg' | 'antwort-weg' | undefined, auch als Promise
 
   repo(name = 'happen-daten', { privat = true, datei = null } = {}) {
     return this.repos[`${this.konto}/${name}`] = { privat, datei };
+  }
+  // Hält die nächste passende Anfrage (sonst: den nächsten Upload) an, bis die zurückgegebene Funktion ihn weiterlaufen ('weg': scheitern) lässt
+  anhalten(passt = a => a.methode === 'PUT') {
+    let weiter; const warten = new Promise(r => { weiter = r; });
+    this.stoerung = a => { if (passt(a)) { this.stoerung = null; return warten; } };
+    return weiter;
   }
   get schreibversuche() { return this.anfragen.filter(a => a.methode === 'PUT'); }
 
@@ -32,7 +38,7 @@ class GitHub {
 
     const anfrage = { methode, pfad: url.pathname, accept: kopf.accept || '', daten: r.postDataJSON?.() };
     this.anfragen.push(anfrage);
-    const stoerung = this.stoerung?.(anfrage);
+    const stoerung = await this.stoerung?.(anfrage);
     if (stoerung === 'weg') return route.abort('internetdisconnected');
     if (stoerung?.status) return senden(stoerung.status, { message: 'Störung' }, stoerung.headers);
 
