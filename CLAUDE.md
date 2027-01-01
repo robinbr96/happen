@@ -51,6 +51,7 @@ Tastatur, Kamera und Scrollverhalten auf dem iPhone lassen sich am PC nicht nach
 
 ## Gestaltung
 
+- `DESIGN.md` ist maßgeblich: Neue Ansichten aus den Bausteinen dort bauen. Was die App soll, steht in `PRODUCT.md`.
 - Sehr einfach, keine überladenen Menüs. Dunkel, ruhig, große Zahlen.
 - Fühlt sich an wie eine native iPhone-App: Kopfzeile und Menüleiste stehen fest, nur der Inhalt scrollt.
 - Koralle, Gelb und Grün stehen für Protein, Kohlenhydrate und Fett.

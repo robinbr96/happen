@@ -30,6 +30,20 @@ typography:
     fontWeight: 700
     lineHeight: 1.1
     letterSpacing: "-0.03em"
+  makrozahl-protein:
+    fontSize: "34px"
+    fontWeight: 700
+    letterSpacing: "-0.02em"
+  makrozahl:
+    fontSize: "24px"
+    fontWeight: 700
+    letterSpacing: "-0.02em"
+  makrozahl-karte:
+    fontSize: "22px"
+    fontWeight: 700
+    letterSpacing: "-0.02em"
+  einheit:
+    fontSize: "26px"
   ansichtstitel:
     fontSize: "19px"
     fontWeight: 650
@@ -144,6 +158,8 @@ Die Systemschrift des Geräts, auf dem iPhone also San Francisco. Ziffern sind i
 - **Tageszahl:** nur die Restkalorien im Tagebuch.
 - **Eingabezahl:** Menge und „Nur Kalorien“.
 - **Vorschlagszahl:** Ergebnis der Zielberechnung.
+- **Makrozahlen:** im Tagebuch frei und mit größerem Protein, in einer Karte etwas kleiner.
+- **Einheit:** „g“, „Port.“ oder „kcal“ neben der Eingabezahl.
 - **Ansichtstitel:** Titel in der festen Kopfzeile.
 - **Kartenkopf:** Überschrift einer Karte, auch für freie Abschnittstitel.
 - **Lebensmittel:** Name und Kalorien in einer Zeile.
