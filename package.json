@@ -1,0 +1,14 @@
+{
+  "name": "happen",
+  "private": true,
+  "description": "Nur für die Tests. Die App selbst braucht keinen Build-Schritt und keine Pakete.",
+  "scripts": {
+    "test": "playwright test",
+    "test:report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/cli": "0.1.27",
+    "@playwright/test": "1.66.1",
+    "http-server": "14.1.1"
+  }
+}

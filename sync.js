@@ -22,8 +22,8 @@ const Cloud = (() => {
     throw fail(r.status === 403 ? 'access' : r.status === 404 ? 'missing' : 'later');
   }
   const file = c => `/repos/${c.repo}/contents/${FILE}`;
-  // Kennung der Datei im Repo, '' wenn es noch keine gibt
-  async function remote(c) { const r = await call(file(c), c.token, {}, [404]); return r.status === 404 ? '' : (await r.json()).sha; }
+  // Kennung der Datei im Repo, '' wenn es noch keine gibt. Ab 1 MB unterstützt GitHub nur die Medientypen object und raw.
+  async function remote(c) { const r = await call(file(c), c.token, { headers: { Accept: 'application/vnd.github.object+json' } }, [404]); return r.status === 404 ? '' : (await r.json()).sha; }
   async function read(c) { return (await call(file(c), c.token, { headers: { Accept: 'application/vnd.github.raw+json' } })).text(); }
 
   // dieselbe Prüfsumme, die Git für die Datei berechnet
